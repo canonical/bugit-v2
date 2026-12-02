@@ -78,3 +78,35 @@ def test_no_pii_is_untouched(r: Redactor):
 def test_multiline(r: Redactor):
     out = r.redact("a 1.2.3.4\nb aa:bb:cc:dd:ee:ff\nc x@y.io")
     assert out.splitlines() == ["a <IPv4>", "b <MAC>", "c <EMAIL>"]
+
+
+def test_root_is_never_redacted():
+    assert Redactor(username="root").redact("root cause: /root/x") == (
+        "root cause: /root/x"
+    )
+
+
+def test_several_usernames_are_redacted():
+    out = Redactor(usernames=["ubuntu", "bob"]).redact("/home/ubuntu and bob, not bobby")
+    assert out == "/home/<USER> and <USER>, not bobby"
+
+
+def test_root_daemon_redacts_the_dut_login_users(monkeypatch):
+    import pwd
+    from types import SimpleNamespace as U
+
+    from bugit_v2.mcp_server import redact
+
+    monkeypatch.setattr(redact.getpass, "getuser", lambda: "root")
+    monkeypatch.setattr(
+        pwd,
+        "getpwall",
+        lambda: [
+            U(pw_name="root", pw_uid=0, pw_dir="/root"),
+            U(pw_name="ubuntu", pw_uid=1000, pw_dir="/home/ubuntu"),
+            U(pw_name="nobody", pw_uid=65534, pw_dir="/nonexistent"),
+            U(pw_name="snapd", pw_uid=1001, pw_dir="/var/lib/snapd"),
+        ],
+    )
+    out = Redactor.for_current_user().redact("root cause in /home/ubuntu; nobody")
+    assert out == "root cause in /home/<USER>; nobody"

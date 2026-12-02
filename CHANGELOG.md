@@ -15,6 +15,14 @@
 
 - MCP/`bugit` skill: `list_failed_tests` returns `cert_status` and `suggested_severity` (blocker: highest, non-blocker: high, as in the TUI) so the severity is chosen before drafting (`triage --severity`); `list_collected_logs` tags each file with its collector and `attach` prints the full grouped list; the full draft is always shown
 - Log attachments are chosen right after the draft is approved: the playbook asks for them as a separate step, `confirm_submission` elicits the selection when supported, and the `bugit` skill gets `bugit_mcp.py attach` (submit is blocked until logs are chosen)
+- `bugit` skill: `triage` collects sosreport by default (`--no-sosreport` to skip), so it can be attached; the sosreport group uploads only the original `sosreport-*.tar.xz` as-is (no re-packing, exempt from the 50 MB limit), never its unpacked copy
+- `bugit` skill: `configure.sh --status --tracker local` no longer reports assignees as missing, and only `--tracker jira` shows `jira_credentials_cached`; clearer instructions to run `bugit_mcp.py`, list every failed test and paste the draft verbatim
+- `bugit` skill: the attach form printed by `M attach` is used as-is (`ask_form.py attach` without `--group` now says so), and an empty `missing` list skips the settings form
+- MCP: the root daemon no longer redacts the word "root" (e.g. "root cause" became `<USER>`); it redacts the DUT's login users instead
+- `bugit` skill: `ask_form.py severity --from "<chosen line>"...` preselects the highest suggested severity itself, and `bugit_mcp.py attach` prints only the `Attached logs` line after the choice instead of the whole draft
+- `bugit` skill: `configure.sh --tracker <t> <ip>` pushes the saved Jira credentials to the DUT only for `jira` (or when no tracker is given), and setup step 8 says it always runs, even with no values
+- MCP: the draft's `Attached logs` line names at most 5 files per archive plus how many more, so a big checkbox session no longer makes it tens of KB
+- `bugit` skill: the severity/stage form also asks whether to collect a sosreport (default yes); `no` runs `triage --no-sosreport`, skipping the ~10 minute wait; `SKILL.md` says to replace every `<...>` placeholder before running a command
 - MCP: `draft_bug` logs a warning when no saved dut-info is found (CID/SKU stay blank); the daemon reads the dut-info saved by the DUT user
 - `bugit` skill: `configure.sh` rejects an invalid Launchpad assignee, CID, SKU, project, Jira assignee or platform tag up front with a clear message and an example
 

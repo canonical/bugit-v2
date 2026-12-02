@@ -17,7 +17,7 @@ from bugit_v2.mcp_server.auth import BearerAuthMiddleware
 from bugit_v2.mcp_server.authstate import AuthService
 from bugit_v2.mcp_server.bugs import BugService
 from bugit_v2.mcp_server.checkbox import CheckboxService
-from bugit_v2.mcp_server.collector import collector_for_file
+from bugit_v2.mcp_server.collector import collector_for_file, is_unpacked_sosreport
 from bugit_v2.mcp_server.config import McpConfig
 from bugit_v2.mcp_server.jobs import JobManager
 from bugit_v2.mcp_server.logstore import LogStore
@@ -603,7 +603,7 @@ def build_server(
         draft = bugs.get_draft(draft_id)
         if draft.logs_job_id and not draft.attach_logs:
             files = await blocking(logstore.list_files)(jobs.job_dir(draft.logs_job_id))
-            names = [f["name"] for f in files]
+            names = [f["name"] for f in files if not is_unpacked_sosreport(f["name"])]
             picked = await ask_log_selection(ctx, names) if names else None
             if picked:
                 bugs.update_draft(draft_id, attach_logs=picked)

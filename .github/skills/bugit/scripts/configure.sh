@@ -3,13 +3,14 @@
 # Usage: [SSHPASS=<password>] [BUGIT_PROJECT=.. BUGIT_JIRA_ASSIGNEE=.. BUGIT_LP_ASSIGNEE=..
 #          BUGIT_CID=.. BUGIT_SKU=.. BUGIT_PLATFORM_TAGS=tag1,tag2 \
 #          BUGIT_JIRA_EMAIL=.. BUGIT_JIRA_TOKEN=..] \
-#          configure.sh [--status] <ip> [user]
+#          configure.sh [--status] [--tracker <t>] <ip> [user]
 # The BUGIT_* values that are set are stored by bugit on the DUT (bugit.dut-info).
 # SSHPASS and the Jira email/token are read from the file made by credentials.sh
 # (BUGIT_CRED_FILE, mode 600) when not in the environment, so they never go through the chat.
 # Invalid values are rejected up front (exit 5) with the expected format; missing
 # credentials exit 6 with the credentials.sh command to run.
 # --status only reports which settings the DUT already has (secrets redacted).
+# --tracker: the saved Jira email/token are pushed only for jira (or when no tracker is given).
 # Prints a JSON summary (the API key and tokens are never printed).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -17,11 +18,9 @@ load_credentials || exit 6
 
 status_only=0
 TRACKER=""
-if [ "${1:-}" = "--status" ]; then
-  status_only=1; shift
-  if [ "${1:-}" = "--tracker" ]; then TRACKER="${2:-}"; shift 2 || true; fi
-fi
-IP="${1:?usage: configure.sh [--status [--tracker <t>]] <ip> [user]}"
+if [ "${1:-}" = "--status" ]; then status_only=1; shift; fi
+if [ "${1:-}" = "--tracker" ]; then TRACKER="${2:-}"; shift 2 || true; fi
+IP="${1:?usage: configure.sh [--status] [--tracker <t>] <ip> [user]}"
 USER_NAME="${2:-ubuntu}"
 check_credentials "${TRACKER:-local}" || exit 6
 export SSHPASS
@@ -51,11 +50,13 @@ if [ "$status_only" = 1 ]; then
   [ -n "$info" ] || info='{}'
   jira=false
   dut_sudo "test -s $JIRA_CREDS" >/dev/null 2>&1 && jira=true
-  # the assignee of the other tracker is not needed
+  # only the chosen tracker's assignee is needed; local has none
   jq -n --arg ip "$IP" --arg t "$TRACKER" --argjson i "$info" --argjson j "$jira" \
-    '{dut:$ip, dut_info:$i, jira_credentials_cached:$j,
-      missing:([["cid","sku","project","jira_assignee","lp_assignee","platform_tags"][]
+    '{dut:$ip, dut_info:$i}
+      + (if $t == "jira" then {jira_credentials_cached:$j} else {} end)
+      + {missing:([["cid","sku","project","jira_assignee","lp_assignee","platform_tags"][]
         | select(($t != "jira" or . != "lp_assignee") and ($t != "launchpad" or . != "jira_assignee"))
+        | select($t != "local" or (. != "lp_assignee" and . != "jira_assignee"))
         | select(($i[.] // null) as $v | $v == null or $v == "" or $v == [])])}'
   exit 0
 fi
@@ -104,7 +105,8 @@ if [ ${#args[@]} -gt 0 ]; then
 fi
 
 # The token travels over stdin only, never on a command line
-if [ -n "${BUGIT_JIRA_EMAIL:-}" ] && [ -n "${BUGIT_JIRA_TOKEN:-}" ]; then
+if [ -n "${BUGIT_JIRA_EMAIL:-}" ] && [ -n "${BUGIT_JIRA_TOKEN:-}" ] \
+  && { [ -z "$TRACKER" ] || [ "$TRACKER" = jira ]; }; then
   tmpf="$(dut 'umask 077; mktemp')"
   jq -nc --arg e "$BUGIT_JIRA_EMAIL" --arg t "$BUGIT_JIRA_TOKEN" '{email:$e, token:$t}' | dut "cat > $tmpf"
   dut_sudo "sh -c 'mkdir -p $(dirname $JIRA_CREDS) && install -m 600 -o root $tmpf $JIRA_CREDS; rc=\$?; rm -f $tmpf; exit \$rc'" >/dev/null \

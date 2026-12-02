@@ -179,6 +179,29 @@ def test_only_selected_logs_are_packed(tmp_path: Path) -> None:
         assert tar.getnames() == ["b.txt"]
 
 
+def test_sosreport_tarball_is_uploaded_as_is_without_size_limit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from bugit_v2.mcp_server import trackers
+
+    monkeypatch.setattr(trackers, "MAX_ATTACHED_FILE_BYTES", 4)
+    logs = tmp_path / "logs"
+    (logs / "sosreport-h" / "sosreport-h").mkdir(parents=True)
+    (logs / "sosreport-h.tar.xz").write_text("big tarball")
+    (logs / "sosreport-h" / "sosreport-h" / "x").write_text("x")
+    (logs / "dmesg-of-boot-0.log").write_text("d")
+    names = ["sosreport-h.tar.xz", "sosreport-h/sosreport-h/x", "dmesg-of-boot-0.log"]
+    res = trackers.LocalTracker(tmp_path / "reports").submit(
+        make_draft(attach_logs=names), logs
+    )
+    out = Path(res["path"])
+    assert sorted(f.name for f in out.iterdir() if f.name != "report.md") == [
+        "dmesg.tar.xz",
+        "sosreport-h.tar.xz",
+    ]
+    assert (out / "sosreport-h.tar.xz").read_text() == "big tarball"
+
+
 def test_long_job_output_is_attached_as_a_file():
     class Session:
         def get_job_output(self, job_id: str):

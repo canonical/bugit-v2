@@ -75,6 +75,16 @@ def collector_for_file(name: str) -> str:
     return "other"
 
 
+def is_sosreport_archive(name: str) -> bool:
+    """The original sosreport tarball (and its checksum), uploaded as-is"""
+    return "/" not in name and collector_for_file(name) == "sosreport"
+
+
+def is_unpacked_sosreport(name: str) -> bool:
+    """A file of the unpacked sosreport copy: readable, never uploaded"""
+    return "/" in name and collector_for_file(name) == "sosreport"
+
+
 def resolve_names(
     requested: Sequence[str], collectors: Mapping[str, Any], base: Sequence[str]
 ) -> list[str]:

@@ -8,13 +8,16 @@ SCRIPTS = Path(__file__).parents[1] / ".github/skills/bugit/scripts"
 CREDS = SCRIPTS / "credentials.sh"
 
 
-def run(script: Path, *args: str, cred_file: Path, **kw) -> subprocess.CompletedProcess:
+def run(
+    script: Path, *args: str, cred_file: Path, extra_env: dict | None = None, **kw
+) -> subprocess.CompletedProcess:
     env = {
         k: v
         for k, v in os.environ.items()
         if k not in ("SSHPASS", "BUGIT_JIRA_EMAIL", "BUGIT_JIRA_TOKEN")
     }
     env["BUGIT_CRED_FILE"] = str(cred_file)
+    env.update(extra_env or {})
     return subprocess.run(
         ["bash", str(script), *args],
         env=env,
@@ -96,3 +99,82 @@ def test_saving_for_local_keeps_the_jira_credentials(tmp_path):
         "SSHPASS=new\nBUGIT_JIRA_EMAIL=a@b.com\nBUGIT_JIRA_TOKEN=tok=1\n"
     )
     assert oct(cred.stat().st_mode & 0o777) == "0o600"
+
+
+def test_status_lists_only_the_chosen_trackers_settings(tmp_path):
+    import json
+
+    info = {"cid": "202001-27667", "sku": "s", "project": "p", "platform_tags": ["t"]}
+    fake = tmp_path / "bin" / "sshpass"
+    fake.parent.mkdir()
+    fake.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *"snap list"*) ;; *dut-info*) echo \''
+        + json.dumps(info)
+        + "' ;; *) exit 1 ;; esac\n"
+    )
+    fake.chmod(0o755)
+    cred = write(
+        tmp_path / "c", "SSHPASS=pw\nBUGIT_JIRA_EMAIL=a@b.c\nBUGIT_JIRA_TOKEN=t\n"
+    )
+    path = f"{fake.parent}:{os.environ['PATH']}"
+
+    def status(tracker: str) -> dict:
+        result = run(
+            SCRIPTS / "configure.sh",
+            "--status",
+            "--tracker",
+            tracker,
+            "1.2.3.4",
+            cred_file=cred,
+            extra_env={"PATH": path},
+        )
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    local = status("local")
+    assert local["missing"] == [] and "jira_credentials_cached" not in local
+    jira = status("jira")
+    assert jira["missing"] == ["jira_assignee"]
+    assert jira["jira_credentials_cached"] is False
+    assert status("launchpad")["missing"] == ["lp_assignee"]
+
+
+def test_configure_pushes_jira_credentials_only_for_jira(tmp_path):
+    import json
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "ssh.log"
+    (bin_dir / "sshpass").write_text(
+        f'#!/bin/sh\necho "$*" >> {log}\ncat >/dev/null\n'
+        'case "$*" in *mcp.api-key*) echo key ;; *mktemp*) echo /tmp/x ;; esac\n'
+    )
+    (bin_dir / "curl").write_text("#!/bin/sh\necho 200\n")
+    for f in bin_dir.iterdir():
+        f.chmod(0o755)
+    cred = write(
+        tmp_path / "c", "SSHPASS=pw\nBUGIT_JIRA_EMAIL=a@b.c\nBUGIT_JIRA_TOKEN=t\n"
+    )
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "COPILOT_MCP_CONFIG": str(tmp_path / "mcp.json"),
+    }
+
+    def configure(*tracker: str) -> list:
+        log.write_text("")
+        result = run(
+            SCRIPTS / "configure.sh",
+            *tracker,
+            "1.2.3.4",
+            cred_file=cred,
+            extra_env=env,
+        )
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)["configured"]
+
+    assert configure("--tracker", "local") == []
+    assert "jira_submitter" not in log.read_text()
+    assert configure("--tracker", "jira") == ["jira_credentials"]
+    assert "jira_submitter" in log.read_text()
+    assert configure() == ["jira_credentials"]

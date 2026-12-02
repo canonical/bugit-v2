@@ -73,6 +73,20 @@ def test_severity_preselects_the_suggestion(capsys):
     ]
 
 
+def test_severity_form_asks_for_sosreport_defaulting_to_yes(capsys):
+    sos = run(["severity"], capsys)["properties"]["sosreport"]
+    assert sos["default"] == "yes"
+    assert [o["const"] for o in sos["oneOf"]] == ["yes", "no"]
+
+
+def test_severity_from_lines_preselects_the_highest(capsys):
+    lines = ["s1 | a | low", "s2 | b | n/a", "s1 | c | high", "s2 | d | medium"]
+    args = ["severity"] + [x for line in lines for x in ("--from", line)]
+    assert run(args, capsys)["properties"]["severity"]["default"] == "high"
+    props = run(["severity", "--from", "s | t | n/a"], capsys)["properties"]
+    assert "default" not in props["severity"]
+
+
 def test_severity_rejects_an_unknown_value():
     with pytest.raises(SystemExit):
         ask_form.main(["severity", "--suggest", "mega"])
@@ -90,6 +104,12 @@ def test_attach_offers_groups_only(capsys):
     )["properties"]
     assert properties["groups"]["items"]["enum"] == ["checkbox", "oem"]
     assert "files" not in properties
+
+
+def test_attach_without_groups_points_to_the_form_m_attach_printed(capsys):
+    assert ask_form.main(["attach"]) == 1
+    err = capsys.readouterr().err
+    assert "`M attach <ip> <draft_id>` already printed the attach form" in err
 
 
 def test_check_unwraps_a_quoted_string_schema(capsys):

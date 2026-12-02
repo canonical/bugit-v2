@@ -5,12 +5,12 @@
 2. Run `<skill-dir>/scripts/ask_form.py tracker` and pass its JSON as `requestedSchema`. Remember
    `tracker`.
 3. Run `<skill-dir>/scripts/credentials.sh --check --tracker <tracker>`.
-4. Exit 6: paste its output to the user. **STOP.** Then go to step 3.
-5. Run `python3 --version`. If it fails or is below 3.10, tell the user to install Python 3.10+. **STOP.**
+4. Exit 6: paste its output. **STOP.** Then go to step 3.
+5. Run `python3 --version`. If it fails or is below 3.10, ask for Python 3.10+. **STOP.**
 6. Run `<skill-dir>/scripts/configure.sh --status --tracker <tracker> <ip>`. Read `missing`.
-7. Run `<skill-dir>/scripts/ask_form.py setup --missing <names> --tracker <tracker>` and pass its
-   JSON as `requestedSchema` (ONE form). Space-separate `<names>`, e.g. `--missing cid sku project`
-   (not commas).
+7. If `missing` is `[]`, go to step 8. Else run
+   `<skill-dir>/scripts/ask_form.py setup --missing cid sku --tracker <tracker>` (names
+   space-separated) and pass its JSON as `requestedSchema` (ONE form).
 
    | Field | Format | Example |
    | --- | --- | --- |
@@ -21,11 +21,11 @@
    | sku | letters, digits, `-`, `_` | sku1 |
    | platform_tags | comma list | tag-a,tag-b |
 
-8. Run this. Leave out any value you do not have.
+8. Always run this. Leave out values you do not have (all, if `missing` was `[]`).
    ```sh
    BUGIT_PROJECT=<project> BUGIT_JIRA_ASSIGNEE=<email> BUGIT_LP_ASSIGNEE=<lpid> \
      BUGIT_CID=<cid> BUGIT_SKU=<sku> BUGIT_PLATFORM_TAGS=<tags> \
-     <skill-dir>/scripts/configure.sh <ip>
+     <skill-dir>/scripts/configure.sh --tracker <tracker> <ip>
    ```
 9. Read the exit code.
 

@@ -3,7 +3,11 @@
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Final
 
-from bugit_v2.mcp_server.collector import collector_for_file
+from bugit_v2.mcp_server.collector import (
+    collector_for_file,
+    is_sosreport_archive,
+    is_unpacked_sosreport,
+)
 from bugit_v2.models.bug_report import pretty_issue_file_times, pretty_severities
 from bugit_v2.utils.constants import MAX_JOB_OUTPUT_LEN
 
@@ -37,12 +41,29 @@ def severity_label(tracker: str, severity: str) -> str:
     return pretty_severities[severity]  # pyright: ignore[reportArgumentType]
 
 
+MAX_LISTED_FILES = 5
+
+
+def _some(names: list[str]) -> str:
+    """The names, or the first few and how many more, so a big group stays one short line"""
+    if len(names) <= MAX_LISTED_FILES:
+        return ", ".join(names)
+    shown = ", ".join(names[:MAX_LISTED_FILES])
+    return f"{len(names)} files: {shown}, +{len(names) - MAX_LISTED_FILES} more"
+
+
 def attachment_archives(files: Sequence[str]) -> str:
-    """The <collector>.tar.xz archives submit uploads, with the files in each"""
+    """The <collector>.tar.xz archives submit uploads, with the files in each
+    (the sosreport tarball is uploaded as-is, its unpacked copy never)"""
     groups: dict[str, list[str]] = {}
+    raw: list[str] = []
     for f in files:
-        groups.setdefault(collector_for_file(f), []).append(f)
-    return "; ".join(f"{g}.tar.xz ({', '.join(fs)})" for g, fs in groups.items())
+        if is_sosreport_archive(f):
+            raw.append(f"{f} (as-is)")
+        elif not is_unpacked_sosreport(f):
+            groups.setdefault(collector_for_file(f), []).append(f)
+    packed = [f"{g}.tar.xz ({_some(fs)})" for g, fs in groups.items()]
+    return "; ".join(packed + raw)
 
 
 def render_description(

@@ -11,7 +11,7 @@ Usage:
   ask_form.py tracker
   ask_form.py setup [--missing project cid] [--tracker local]
   ask_form.py failures [--line "sub | test | high"]... [--missing project cid]
-  ask_form.py severity [--suggest high]      (asks severity and stage)
+  ask_form.py severity [--from "sub | test | high"]... [--suggest high]  (severity, stage, sosreport)
   ask_form.py approve
   ask_form.py attach [--group collector]...
   ask_form.py --check '<the schema you drafted>'
@@ -175,9 +175,15 @@ def form_failures(lines: list[str], missing: list[str]) -> dict[str, Any]:
     return form("Which failed tests should this bug cover?", properties)
 
 
+def highest_severity(lines: list[str]) -> str | None:
+    """Highest severity named in the last `|` field of the chosen failure lines"""
+    found = [line.rsplit("|", 1)[-1].strip().lower() for line in lines]
+    return next((s for s in SEVERITIES if s in found), None)
+
+
 def form_severity(suggest: str | None) -> dict[str, Any]:
     return form(
-        "What severity and stage should this bug have?",
+        "What severity and stage should this bug have? Collect a sosreport?",
         {
             "severity": choice("severity", "Severity", SEVERITIES, suggest),
             "stage": {
@@ -186,6 +192,16 @@ def form_severity(suggest: str | None) -> dict[str, Any]:
                 "description": "When was the issue filed?",
                 "oneOf": [{"const": k, "title": v} for k, v in STAGES.items()],
                 "default": "immediate",
+            },
+            "sosreport": {
+                "type": "string",
+                "title": "sosreport",
+                "description": "Collecting it takes about 10 minutes.",
+                "oneOf": [
+                    {"const": "yes", "title": "Collect sosreport (~10 min)"},
+                    {"const": "no", "title": "Skip sosreport"},
+                ],
+                "default": "yes",
             },
         },
     )
@@ -216,7 +232,9 @@ def form_attach(groups: list[str]) -> dict[str, Any]:
             names.append(label)
     if not names:
         raise ValueError(
-            "no log groups: pass --group for every group printed by `M attach`"
+            "no log groups. `M attach <ip> <draft_id>` already printed the attach form:"
+            " pass that JSON unchanged as requestedSchema; do not run this command."
+            " (Only to rebuild it: pass --group for every group `M attach` printed.)"
         )
     return form(
         "Which log groups should be attached?",
@@ -292,6 +310,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--suggest", choices=SEVERITIES, help="highest suggested_severity of the tests"
     )
+    p.add_argument(
+        "--from",
+        dest="lines",
+        action="append",
+        default=[],
+        help="a chosen failures line; the highest severity in them is preselected",
+    )
 
     sub.add_parser("approve", help="approve/edit/reject form")
 
@@ -317,7 +342,8 @@ def main(argv: list[str]) -> int:
         elif args.form == "failures":
             schema = form_failures(args.line, args.missing)["requestedSchema"]
         elif args.form == "severity":
-            schema = form_severity(args.suggest)["requestedSchema"]
+            suggest = args.suggest or highest_severity(args.lines)
+            schema = form_severity(suggest)["requestedSchema"]
         elif args.form == "approve":
             schema = form_approve()["requestedSchema"]
         elif args.form == "attach":

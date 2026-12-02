@@ -7,7 +7,7 @@ so the key never appears on a command line or in the chat.
 Usage:
   bugit_mcp.py failures <ip>
   bugit_mcp.py auth <ip> <tracker>
-  bugit_mcp.py triage <ip> --tracker <t> [--logs a,b] [--keyword k] [--severity s] [--stage s] [--override JSON] <test>...
+  bugit_mcp.py triage <ip> --tracker <t> [--logs a,b] [--no-sosreport] [--keyword k] [--severity s] [--stage s] [--override JSON] <test>...
   bugit_mcp.py edit <ip> <draft_id> <JSON of fields to change>
   bugit_mcp.py attach <ip> <draft_id> [--files | --groups g1,g2 | --select a,b | --all | --none]
   bugit_mcp.py submit <ip> <draft_id> --approved
@@ -45,6 +45,7 @@ LABEL_RE = re.compile(
 OPTION_RE = re.compile(r"^(?P<sub>\S+) \| (?P<test>\S+) \| (?P<sev>\S+)$")
 POLL_SECONDS = 3
 JOB_TIMEOUT = 20 * 60
+SOSREPORT = "sosreport"
 CALL_TIMEOUT = 10 * 60
 PROTOCOL_VERSION = "2025-06-18"
 
@@ -476,9 +477,15 @@ def cmd_triage(c: Client, a: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     first_test, first_sub = tests[0]
-    logs = [n for n in (a.logs or "").split(",") if n.strip()] or None
-    print(f"collecting logs for {first_test} ({first_sub})...", file=sys.stderr)
-    job_id = start_job(c, first_test, first_sub, logs)
+    logs = split_csv(a.logs or "")
+    if not getattr(a, "no_sosreport", False) and SOSREPORT not in logs:
+        logs.append(SOSREPORT)
+    print(
+        f"collecting logs ({', '.join(logs) or 'defaults'}) for {first_test} "
+        f"({first_sub}); sosreport can take up to ~10 minutes...",
+        file=sys.stderr,
+    )
+    job_id = start_job(c, first_test, first_sub, logs or None)
     wait_job(c, job_id)
     out = c.call(
         "triage_failures",
@@ -511,6 +518,15 @@ def cmd_edit(c: Client, a: argparse.Namespace) -> int:
     show_draft(a.draft_id, c.call("get_draft", draft_id=a.draft_id))
     print(f"\ndraft_id: {a.draft_id}")
     return 0
+
+
+def uploadable(files: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drops the unpacked sosreport copy: only the original tarball is uploaded"""
+    return [
+        f
+        for f in files
+        if not (f.get("collector") == SOSREPORT and "/" in str(f.get("name")))
+    ]
 
 
 def group_logs(files: Sequence[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -551,7 +567,7 @@ def cmd_attach(c: Client, a: argparse.Namespace) -> int:
     job_id = load_state().get(a.draft_id, {}).get("job_id")
     if not job_id:
         raise Usage(f"no logs job is known for draft {a.draft_id}; run `triage` first")
-    files = c.call("list_collected_logs", job_id=job_id)
+    files = uploadable(c.call("list_collected_logs", job_id=job_id))
     names = [f["name"] for f in files]
     if a.all:
         chosen = names
@@ -582,8 +598,12 @@ def cmd_attach(c: Client, a: argparse.Namespace) -> int:
         return 0
     c.call("update_draft", draft_id=a.draft_id, attach_logs=chosen)
     save_state(a.draft_id, attach_chosen=True)
-    show_draft(a.draft_id, c.call("get_draft", draft_id=a.draft_id))
-    print(f"\nattached: {len(chosen)} file(s)\ndraft_id: {a.draft_id}")
+    preview = c.call("get_draft", draft_id=a.draft_id)
+    line = next(
+        (ln for ln in str(preview).splitlines() if ln.startswith("Attached logs")),
+        "Attached logs (tar.xz): none",
+    )
+    print(f"{line}\nattached: {len(chosen)} file(s)\ndraft_id: {a.draft_id}")
     return 0
 
 
@@ -621,7 +641,12 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("ip")
     s.add_argument("--tracker", required=True, choices=["local", "jira", "launchpad"])
     s.add_argument(
-        "--logs", help="extra log collectors, comma separated (e.g. sosreport)"
+        "--logs", help="extra log collectors, comma separated (e.g. oem-getlogs)"
+    )
+    s.add_argument(
+        "--no-sosreport",
+        action="store_true",
+        help="skip sosreport (collected by default; takes up to ~10 minutes)",
     )
     s.add_argument("--keyword", default="error")
     s.add_argument(

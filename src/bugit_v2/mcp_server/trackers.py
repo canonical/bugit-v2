@@ -1,6 +1,7 @@
 """Real Launchpad / Jira adapters built on top of the existing bugit submitters"""
 
 import logging
+import shutil
 import tarfile
 import tempfile
 import uuid
@@ -9,7 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from bugit_v2.mcp_server.bugs import Draft
-from bugit_v2.mcp_server.collector import collector_for_file
+from bugit_v2.mcp_server.collector import (
+    collector_for_file,
+    is_sosreport_archive,
+    is_unpacked_sosreport,
+)
 from bugit_v2.models.bug_report import BugReport
 from bugit_v2.utils.constants import MAX_JOB_OUTPUT_LEN
 
@@ -21,14 +26,24 @@ MAX_ATTACHED_FILE_BYTES = 50 * 10**6
 def _pack_logs(
     logs_dir: Path, out_dir: Path, only: Collection[str] | None = None
 ) -> list[Path]:
-    """Packs the logs into one <collector>.tar.xz per collector (group) in out_dir"""
+    """Packs the logs into one <collector>.tar.xz per collector (group) in out_dir.
+
+    The sosreport tarball is returned as-is (no re-packing, no size limit) and
+    its unpacked copy is never uploaded.
+    """
     groups: dict[str, list[tuple[Path, str]]] = {}
+    raw: list[Path] = []
     skipped: list[str] = []
     for p in sorted(logs_dir.rglob("*")):
         if not p.is_file() or p.is_symlink():
             continue
         rel = p.relative_to(logs_dir).as_posix()
         if only is not None and rel not in only:
+            continue
+        if is_unpacked_sosreport(rel):
+            continue
+        if is_sosreport_archive(rel):
+            raw.append(p)
             continue
         if p.stat().st_size > MAX_ATTACHED_FILE_BYTES:
             skipped.append(rel)
@@ -43,7 +58,7 @@ def _pack_logs(
         archives.append(archive)
     if skipped:
         logger.warning("Not attaching oversized files: %s", skipped)
-    return archives
+    return archives + raw
 
 
 type ReportSource = Callable[[str], Any]
@@ -190,7 +205,9 @@ class LocalTracker:
             f"# {draft.title}\n\n" + "\n".join(meta) + f"\n\n{draft.description}\n"
         )
         if logs_dir is not None:
-            _pack_logs(logs_dir, target, draft.attach_logs or None)
+            for f in _pack_logs(logs_dir, target, draft.attach_logs or None):
+                if f.parent != target:
+                    shutil.copy2(f, target / f.name)
         return {
             "url": target.as_uri(),
             "id": bug_id,

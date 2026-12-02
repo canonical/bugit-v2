@@ -91,6 +91,19 @@ def test_preview_lists_one_tar_xz_per_log_group():
         "acpidump.tar.xz (acpidump.log)"
     ) in out
     assert "Attached logs (tar.xz): none" in format_preview(make_draft(), None)
+    sos = ["sosreport-h.tar.xz", "sosreport-h/sosreport-h/x", "acpidump.log"]
+    assert (
+        "Attached logs (tar.xz): acpidump.tar.xz (acpidump.log); "
+        "sosreport-h.tar.xz (as-is)\n"
+    ) in format_preview(make_draft(attach_logs=sos), None)
+    many = [f"dmesg-of-boot-{i}.log" for i in range(781)]
+    line = format_preview(make_draft(attach_logs=many), None).splitlines()
+    attached = next(x for x in line if x.startswith("Attached logs"))
+    assert attached == (
+        "Attached logs (tar.xz): dmesg.tar.xz (781 files: dmesg-of-boot-0.log, "
+        "dmesg-of-boot-1.log, dmesg-of-boot-2.log, dmesg-of-boot-3.log, "
+        "dmesg-of-boot-4.log, +776 more)"
+    )
 
 
 def test_preview_jira_uses_noformat_blocks():

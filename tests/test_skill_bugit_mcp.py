@@ -136,6 +136,7 @@ def test_attach_files_flag_lists_every_file_grouped(capsys):
 def test_cmd_triage_warns_on_cross_submission_selection(capsys):
     calls: list[str] = []
     triage_args: dict = {}
+    start_args: dict = {}
 
     class FakeClient:
         def call(self, tool, **args):
@@ -145,6 +146,7 @@ def test_cmd_triage_warns_on_cross_submission_selection(capsys):
             if tool == "list_failed_tests":
                 return GROUPS
             if tool == "start_log_collection":
+                start_args.update(args)
                 return "job1"
             if tool == "check_job_status":
                 return {"status": "completed"}
@@ -169,8 +171,12 @@ def test_cmd_triage_warns_on_cross_submission_selection(capsys):
     )
     assert bugit_mcp.cmd_triage(FakeClient(), a) == 0
     assert triage_args["issue_file_time"] == "later"
+    assert start_args["log_names"] == ["sosreport"]
     err = capsys.readouterr().err
     assert "WARNING: selected tests span 2 different submissions" in err
+    a.no_sosreport = True
+    assert bugit_mcp.cmd_triage(FakeClient(), a) == 0
+    assert start_args["log_names"] is None
 
 
 def test_submit_needs_approval_and_config(tmp_path, monkeypatch, capsys):
@@ -286,3 +292,59 @@ def test_attach_lists_then_applies_selection(tmp_path, monkeypatch, capsys):
         {"draft_id": "d1", "attach_logs": ["snap_list.log", "snap_info.log"]},
     ) in calls
     assert bugit_mcp.load_state()["d1"]["attach_chosen"] is True
+
+
+def test_attach_prints_only_the_attached_logs_line(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
+    bugit_mcp.save_state("d1", job_id="job1", attach_chosen=False)
+    preview = (
+        "Tracker: local\nAttached logs (tar.xz): dmesg.tar.xz (x)\n\nTitle: T\n"
+        + ("long description\n" * 5000)
+    )
+
+    class FakeClient:
+        def call(self, tool, **args):
+            return LOGS if tool == "list_collected_logs" else preview
+
+    a = argparse.Namespace(
+        ip="i", draft_id="d1", files=False, groups="dmesg", select=None, all=False
+    )
+    a.none = False
+    assert bugit_mcp.cmd_attach(FakeClient(), a) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "Attached logs (tar.xz): dmesg.tar.xz (x)"
+    assert "long description" not in out and "attached: " in out
+
+
+def test_attach_sosreport_group_is_only_the_original_tarball(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
+    bugit_mcp.save_state("d1", job_id="job1", attach_chosen=False)
+    sos = [
+        {"name": "sosreport-h.tar.xz", "size": 9, "collector": "sosreport"},
+        {"name": "sosreport-h.tar.xz.sha256", "size": 1, "collector": "sosreport"},
+        {"name": "sosreport-h/sosreport-h/x", "size": 99, "collector": "sosreport"},
+    ]
+    calls = []
+
+    class FakeClient:
+        def call(self, tool, **args):
+            calls.append((tool, args))
+            return [*LOGS, *sos] if tool == "list_collected_logs" else "PREVIEW"
+
+    a = argparse.Namespace(
+        ip="i", draft_id="d1", files=False, groups=None, select=None, all=False
+    )
+    a.none = False
+    assert bugit_mcp.cmd_attach(FakeClient(), a) == 0
+    assert "- sosreport: sosreport (2 files, 10 bytes)" in capsys.readouterr().out
+    a.groups = "sosreport"
+    assert bugit_mcp.cmd_attach(FakeClient(), a) == 0
+    assert calls[-2] == (
+        "update_draft",
+        {
+            "draft_id": "d1",
+            "attach_logs": ["sosreport-h.tar.xz", "sosreport-h.tar.xz.sha256"],
+        },
+    )

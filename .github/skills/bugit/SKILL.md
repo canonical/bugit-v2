@@ -8,6 +8,8 @@ argument-hint: <ip address> | cleanup [ip]
 
 `<skill-dir>` is the folder of this file: `~/.copilot/skills/bugit` or `.github/skills/bugit`.
 `M` means `<skill-dir>/scripts/bugit_mcp.py`. It talks to the DUT; you do not call MCP tools.
+`M` is executable: run `<skill-dir>/scripts/bugit_mcp.py <command> ...` in the shell; never import it.
+Replace every `<...>` placeholder (`<skill-dir>`, `<ip>`, ...) with its real value before running.
 
 ## Which file to read
 | User says | Read, in order |
