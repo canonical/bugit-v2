@@ -1,6 +1,7 @@
 """The MCP server: tool/prompt definitions and the ASGI app"""
 
 import asyncio
+import functools
 import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -8,7 +9,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from mcp.server.fastmcp import Context, FastMCP
+from mcp import MCPError
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field, create_model
 from starlette.types import ASGIApp
@@ -46,7 +49,7 @@ class _Approval(BaseModel):
     approve: bool = Field(description="Submit this bug report now?")
 
 
-async def ask_user_approval(ctx: Context, message: str) -> bool:  # type: ignore[type-arg]
+async def ask_user_approval(ctx: Context, message: str) -> bool:
     """Ask the human directly (MCP elicitation) when the client supports it.
 
     Clients without elicitation fall back to the playbook's instruction to get
@@ -67,9 +70,7 @@ async def ask_user_approval(ctx: Context, message: str) -> bool:  # type: ignore
     return result.action == "accept" and result.data.approve
 
 
-async def ask_log_selection(
-    ctx: Context, names: Sequence[str]  # type: ignore[type-arg]
-) -> list[str] | None:
+async def ask_log_selection(ctx: Context, names: Sequence[str]) -> list[str] | None:
     """Let the human pick the files to upload (MCP elicitation); None if unsupported or cancelled"""
     from mcp import types
 
@@ -102,6 +103,30 @@ class _Session:
     extras: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
+def _agent_errors[**P, R](
+    fn: Callable[P, Awaitable[R]],
+) -> Callable[P, Awaitable[R]]:
+    """Report tool failures to the agent as ToolError so it can read the reason.
+
+    MCPServer only shows the message of a ToolError; anything else becomes a
+    bare "Error executing tool <name>".
+    """
+
+    @functools.wraps(fn)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return await fn(*args, **kwargs)
+        except (ToolError, MCPError):
+            raise
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        except Exception as exc:
+            logger.exception("Tool %s failed", fn.__name__)
+            raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+
+    return wrapper
+
+
 def build_server(
     cfg: McpConfig,
     *,
@@ -113,23 +138,19 @@ def build_server(
     machine_info: Callable[[], Awaitable[Mapping[str, str]]] | None = None,
     dut_defaults: Callable[[], DutInfo | None] = lambda: None,
     log_catalog: Sequence[Mapping[str, Any]] = (),
-) -> FastMCP:
-    mcp = FastMCP(
+) -> MCPServer:
+    mcp = MCPServer(
         "bugit-v2",
         instructions=(
             "Hardware bug triage for Canonical's bugit-v2. "
             "Start by invoking the `bug_triage_playbook` prompt."
         ),
-        host=cfg.bind_address,
-        port=cfg.port,
-        # Every request must carry the bearer key, which browsers never attach
-        # on their own, so DNS-rebinding protection adds nothing here and would
-        # break access via a LAN address.
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=False
-        ),
     )
     state = _Session()
+
+    def tool[F: Callable[..., Awaitable[Any]]](fn: F) -> F:
+        mcp.tool()(_agent_errors(fn))
+        return fn
 
     def blocking[**P, R](fn: Callable[P, R]) -> Callable[P, Any]:
         async def run(*a: P.args, **kw: P.kwargs) -> R:
@@ -144,22 +165,22 @@ def build_server(
     def bug_triage_playbook() -> str:
         return BUG_TRIAGE_PLAYBOOK
 
-    @mcp.tool()
+    @tool
     async def check_auth_status(service: str) -> dict[str, Any]:
         """Use this to check whether the user is logged in to an issue tracker ('launchpad', 'jira' or 'local'; 'local' files to a directory on the device and needs no login). ALWAYS call this BEFORE search_bugs() or confirm_submission(); if authenticated is false, call get_login_url() and ask the user to complete the login."""
         return await blocking(auth.check_auth_status)(service)
 
-    @mcp.tool()
+    @tool
     async def get_login_url(service: str) -> str:
         """Use this when check_auth_status() reports authenticated=false. Returns a URL (or instructions link) that you MUST show to the user so they can log in interactively in their browser. Afterwards call check_auth_status() again to confirm."""
         return await blocking(auth.get_login_url)(service)
 
-    @mcp.tool()
+    @tool
     async def list_checkbox_submissions() -> list[dict[str, Any]]:
         """Use this FIRST to discover recent local Checkbox hardware certification test runs (newest first). Each item has a submission_id to pass to get_failed_test_cases()."""
         return await blocking(checkbox.list_submissions)()
 
-    @mcp.tool()
+    @tool
     async def list_failed_tests() -> list[dict[str, Any]]:
         """Use this INSTEAD of calling list_checkbox_submissions() and get_failed_test_cases() one by one. Returns, in one call, every failed test of the recent Checkbox runs (newest first), GROUPED BY SUBMISSION: each item has submission_id, testplan_id, modified and a nested tests list of {test_id, outcome, failed_at, cert_status, suggested_severity} (blocker -> highest/Critical, non-blocker -> high, null -> unknown, no suggestion; ask the user for the severity AFTER they pick the tests and BEFORE drafting, preselecting the highest suggested_severity of the chosen tests). ALWAYS present the failures grouped by submission (keep each submission's tests together, showing its testplan_id and modified time once) when asking the user which failure(s) to investigate. If the user picks tests from more than one submission for a single bug, warn them but it is allowed."""
         rows = await blocking(checkbox.list_failed_tests)()
@@ -188,14 +209,14 @@ def build_server(
             )
         return groups
 
-    @mcp.tool()
+    @tool
     async def get_failed_test_cases(submission_id: str) -> list[dict[str, Any]]:
         """Use this to list the failed (fail/crash) test cases of one Checkbox submission_id from list_checkbox_submissions(). ALWAYS present the failures to the user and ask which one to investigate; do NOT choose for them."""
         cases = await blocking(checkbox.get_failed_test_cases)(submission_id)
         state.last_submission = submission_id
         return cases
 
-    @mcp.tool()
+    @tool
     async def start_log_collection(
         context_test_case: str | None = None,
         submission_id: str | None = None,
@@ -213,17 +234,17 @@ def build_server(
             context_test_case, submission_id or state.last_submission, names
         )
 
-    @mcp.tool()
+    @tool
     async def list_log_collectors() -> list[dict[str, Any]]:
         """Use this to see which log collectors start_log_collection() can run (name, description, default). Collectors with default=false (e.g. sosreport, oem-getlogs, nvidia-bug-report) only run when named in log_names, or with log_names=['all']."""
         return [dict(c) for c in log_catalog]
 
-    @mcp.tool()
+    @tool
     async def check_job_status(job_id: str) -> dict[str, Any]:
         """Use this to poll a log collection job started by start_log_collection(). status is 'running', 'completed' or 'failed'. Do NOT call grep_log()/tail_log() until it is 'completed'; wait a few seconds between polls."""
         return jobs.status(job_id)
 
-    @mcp.tool()
+    @tool
     async def list_collected_logs(job_id: str) -> list[dict[str, Any]]:
         """Use this to list ALL the files (name, size, collector, collector_description) collected by a completed job_id. Pass these names as filename to grep_log() and tail_log(). When the user chooses attachments, show the COMPLETE list grouped by collector (never a shortened or suggested subset)."""
         files = await blocking(logstore.list_files)(jobs.job_dir(job_id))
@@ -238,12 +259,12 @@ def build_server(
             )
         return out
 
-    @mcp.tool()
+    @tool
     async def grep_log(job_id: str, filename: str, keyword: str) -> str:
         """Use this to search a collected log for an error string (case-insensitive literal match, not a regex). Output is PII-redacted and limited to the first 200 matches; use the line numbers with tail_log() context. Start with broad keywords such as 'error', 'panic', 'ACPI', 'firmware', 'failed' near the failure time from context.txt."""
         return await blocking(logstore.grep)(jobs.job_dir(job_id), filename, keyword)
 
-    @mcp.tool()
+    @tool
     async def tail_log(job_id: str, filename: str, lines: int = 50) -> str:
         """Use this to read the last N lines (max 1000) of a collected log file. Output is PII-redacted."""
         return await blocking(logstore.tail)(jobs.job_dir(job_id), filename, lines)
@@ -361,7 +382,7 @@ def build_server(
             attach_logs=attach_logs or [],
         )
 
-    @mcp.tool()
+    @tool
     async def draft_bug(
         title: str,
         summary: str = "",
@@ -451,7 +472,7 @@ def build_server(
             out[stream] = text
         return out
 
-    @mcp.tool()
+    @tool
     async def triage_failures(
         job_id: str,
         test_ids: list[str],
@@ -537,7 +558,7 @@ def build_server(
             "warnings": warnings,
         }
 
-    @mcp.tool()
+    @tool
     async def update_draft(
         draft_id: str,
         title: str | None = None,
@@ -592,13 +613,13 @@ def build_server(
         draft = await blocking(lambda: bugs.update_draft(draft_id, **changes))()
         return draft.draft_id
 
-    @mcp.tool()
+    @tool
     async def get_draft(draft_id: str) -> str:
         """Use this after draft_bug() to get the exact report that will be filed, laid out as in bugit-v2 (metadata, title, description sections, Stage and Job Output). ALWAYS show it to the user in full and wait for explicit approval before confirm_submission(). Read-only."""
         return await blocking(lambda: _preview(bugs.get_draft(draft_id)))()
 
-    @mcp.tool()
-    async def confirm_submission(draft_id: str, ctx: Context) -> dict[str, Any]:  # type: ignore[type-arg]
+    @tool
+    async def confirm_submission(draft_id: str, ctx: Context) -> dict[str, Any]:
         """Executes the FINAL, IRREVERSIBLE submission of a draft to the issue tracker. NEVER call this without the user's explicit approval of the draft in this conversation. Needs a draft_id from draft_bug() and a logged-in tracker (see check_auth_status())."""
         draft = bugs.get_draft(draft_id)
         if draft.logs_job_id and not draft.attach_logs:
@@ -716,4 +737,13 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
 
 def build_app(cfg: McpConfig, **services: Any) -> ASGIApp:
     services = services or build_default_services(cfg)
-    return wrap_asgi(build_server(cfg, **services).sse_app(), cfg)
+    app = build_server(cfg, **services).streamable_http_app(
+        host=cfg.bind_address,
+        # Every request must carry the bearer key, which browsers never attach
+        # on their own, so DNS-rebinding protection adds nothing here and would
+        # break access via a LAN address.
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=False
+        ),
+    )
+    return wrap_asgi(app, cfg)

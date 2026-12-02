@@ -504,7 +504,7 @@ def attach_lp(
 
 @cli_app.command(
     "mcp",
-    help="Run a headless MCP server (SSE) so an AI agent can triage bugs",
+    help="Run a headless MCP server (Streamable HTTP) so an AI agent can triage bugs",
 )
 def mcp_server_cmd(
     api_key: Annotated[
@@ -514,7 +514,9 @@ def mcp_server_cmd(
     bind_address: Annotated[
         str | None, typer.Option(help="Address to listen on (default 127.0.0.1)")
     ] = None,
-    port: Annotated[int | None, typer.Option(help="Port to listen on (default 8000)")] = None,
+    port: Annotated[
+        int | None, typer.Option(help="Port to listen on (default 8000)")
+    ] = None,
 ):
     from bugit_v2.mcp_server.cli import resolve_config, run
 

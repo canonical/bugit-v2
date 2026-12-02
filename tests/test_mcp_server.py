@@ -118,15 +118,10 @@ def env(tmp_path: Path):
 
 async def call(server, name: str, **args):
     result = await server.call_tool(name, args)
-    # FastMCP returns (content, structured) or content depending on version
-    content = result[0] if isinstance(result, tuple) else result
-    if (
-        isinstance(result, tuple)
-        and isinstance(result[1], dict)
-        and "result" in result[1]
-    ):
-        return result[1]["result"]
-    text = content[0].text
+    structured = result.structured_content
+    if isinstance(structured, dict) and "result" in structured:
+        return structured["result"]
+    text = result.content[0].text
     try:
         return json.loads(text)
     except ValueError:
@@ -179,6 +174,17 @@ async def test_unknown_log_name_is_rejected(env):
     assert (await call(server, "list_log_collectors"))[0]["name"] == "dmesg"
     with pytest.raises(Exception, match="Unknown log collector"):
         await call(server, "start_log_collection", log_names=["nope"])
+
+
+async def test_unexpected_errors_still_reach_the_agent(env, monkeypatch):
+    server, _, _ = env
+
+    def broken(self, service: str):
+        raise OSError("disk on fire")
+
+    monkeypatch.setattr(AuthService, "check_auth_status", broken)
+    with pytest.raises(Exception, match="OSError: disk on fire"):
+        await call(server, "check_auth_status", service="launchpad")
 
 
 async def test_full_workflow(env):

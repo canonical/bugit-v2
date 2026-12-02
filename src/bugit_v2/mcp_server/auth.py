@@ -1,4 +1,4 @@
-"""Static API key authentication. Pure ASGI so SSE streaming isn't buffered."""
+"""Static API key authentication. Pure ASGI so streamed responses aren't buffered."""
 
 import hmac
 

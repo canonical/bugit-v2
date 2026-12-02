@@ -81,8 +81,8 @@ The setting also applies to the [MCP server](#mcp-server-ai-agents); a running
 
 ## MCP Server (AI agents)
 
-`bugit-v2 mcp` runs a headless [MCP](https://modelcontextprotocol.io) server over SSE
-(`/sse`) for AI agents. Every request needs `Authorization: Bearer <api-key>`.
+`bugit-v2 mcp` runs a headless [MCP](https://modelcontextprotocol.io) server over Streamable
+HTTP (`/mcp`) for AI agents. Every request needs `Authorization: Bearer <api-key>`.
 
 ```bash
 bugit-v2 mcp --api-key SECRET --bind-address 127.0.0.1 --port 8000
@@ -102,7 +102,8 @@ Client config:
 {
   "mcpServers": {
     "bugit-v2": {
-      "url": "http://<host>:8000/sse",
+      "type": "http",
+      "url": "http://<host>:8000/mcp",
       "headers": { "Authorization": "Bearer SECRET" }
     }
   }
@@ -129,7 +130,7 @@ device (`report.md` + one `<collector>.tar.xz` per log group) without any login.
 
 The `.github/skills/bugit` skill configures the MCP server on a DUT over SSH
 (sets `mcp.bind-address`, stores project/assignee/CID/SKU with `bugit.dut-info set` and the Jira credentials in bugit's own cache,
-reads the API key, detects port and SSE/HTTP transport),
+reads the API key, detects port and transport: `/mcp`, or `/sse` on older snaps),
 registers `bugit-<ip>` in `~/.copilot/mcp-config.json`, then runs the triage
 workflow: pick a failure (listed as `[testplan @ time] test_id`, grouped by submission), then
 approve the draft. The SSH password is prompted at runtime and never stored. Needs `sshpass`,

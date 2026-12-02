@@ -3,7 +3,7 @@
 ## Added
 
 - MCP playbook/`bugit` skill: the user selects the failed tests first, then the severity (preselected from the chosen tests)
-- `bugit-v2 mcp`: headless MCP server (SSE, Bearer API key) that lets an AI agent triage Checkbox failures, collect and grep logs (PII-redacted) and file bugs after explicit human approval
+- `bugit-v2 mcp`: headless MCP server (Streamable HTTP at `/mcp`, Bearer API key) that lets an AI agent triage Checkbox failures, collect and grep logs (PII-redacted) and file bugs after explicit human approval
 - MCP drafts follow the bugit-v2 report format and fields; new read-only `get_draft` tool previews the final report
 - `local` MCP tracker that files reports to a directory on the device without a login, plus a copy-paste quick start prompt in the README
 - Socket-activated `bugit.mcp` snap daemon, configured with `snap set bugit mcp.bind-address=... mcp.api-key=...`
@@ -37,6 +37,7 @@
 
 ## Fixed
 
+- `bugit` skill: `configure.sh` reports an unreachable DUT or a failed SSH login (exit 3) instead of saying the bugit snap is not installed
 - `bugit` skill: every question now comes from `scripts/ask_form.py`, which prints the `ask_user` `requestedSchema` as a JSON object, so a hand-written schema no longer fails with `Expected object, received string`; `lint_skill.sh` flags a question that asks `ask_user` without it
 
 

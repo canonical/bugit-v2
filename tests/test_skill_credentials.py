@@ -178,3 +178,31 @@ def test_configure_pushes_jira_credentials_only_for_jira(tmp_path):
     assert configure("--tracker", "jira") == ["jira_credentials"]
     assert "jira_submitter" in log.read_text()
     assert configure() == ["jira_credentials"]
+
+
+def test_configure_tells_ssh_failure_apart_from_a_missing_snap(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    sshpass = bin_dir / "sshpass"
+    cred = write(tmp_path / "c", "SSHPASS=pw\n")
+
+    def configure(ssh_rc: int) -> subprocess.CompletedProcess:
+        sshpass.write_text(f"#!/bin/sh\ncat >/dev/null\nexit {ssh_rc}\n")
+        sshpass.chmod(0o755)
+        return run(
+            SCRIPTS / "configure.sh",
+            "--tracker",
+            "local",
+            "1.2.3.4",
+            cred_file=cred,
+            extra_env={"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        )
+
+    missing = configure(1)
+    assert missing.returncode == 2
+    assert "not installed" in missing.stderr
+    for rc in (255, 5):
+        unreachable = configure(rc)
+        assert unreachable.returncode == 3
+        assert "cannot reach ubuntu@1.2.3.4 over SSH" in unreachable.stderr
+        assert "not installed" not in unreachable.stderr

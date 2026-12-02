@@ -205,9 +205,10 @@ def mcp_url(request, tmp_path, monkeypatch):
     import time
 
     import uvicorn
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
 
-    mcp = FastMCP("t")
+    mcp = MCPServer("t")
 
     @mcp.tool()
     def echo(text: str) -> dict:
@@ -215,7 +216,7 @@ def mcp_url(request, tmp_path, monkeypatch):
 
     @mcp.tool()
     def boom() -> str:
-        raise RuntimeError("it broke")
+        raise ToolError("it broke")
 
     app = mcp.sse_app() if request.param == "sse" else mcp.streamable_http_app()
     with socket.socket() as s:

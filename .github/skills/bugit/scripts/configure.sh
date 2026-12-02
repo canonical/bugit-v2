@@ -34,10 +34,16 @@ dut() { sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 
 # sudo with the SSH password on stdin; works for passwordless sudo too
 dut_sudo() { printf '%s\n' "$SSHPASS" | dut "sudo -S -p '' $*"; }
 
-dut "snap list bugit >/dev/null 2>&1" || {
+# `snap list` exits 1 when the snap is missing; anything else is ssh/sshpass failing
+rc=0
+dut "snap list bugit >/dev/null 2>&1" || rc=$?
+if [ "$rc" = 1 ]; then
   echo "bugit snap not installed on $IP. Install: sudo snap install bugit --edge --devmode" >&2
   exit 2
-}
+elif [ "$rc" != 0 ]; then
+  echo "cannot reach $USER_NAME@$IP over SSH (exit $rc): check the IP, the network and the SSH password" >&2
+  exit 3
+fi
 
 # Settings live in bugit itself: `bugit.dut-info` (run as the DUT user) holds CID, SKU,
 # project and assignees; Jira credentials go to the cache file bugit already uses
@@ -133,13 +139,13 @@ port="${port:-8000}"
 
 dut_sudo "snap start --enable bugit.mcp" >/dev/null 2>&1 || true
 
-probe() { # path -> http status (SSE streams, so cap time and ignore curl timeout code)
+probe() { # path -> http status (responses may stream, so cap time and ignore curl timeout code)
   curl -s -o /dev/null -m 5 -w '%{http_code}' -H "Authorization: Bearer $key" \
     -H 'Accept: text/event-stream, application/json' "http://$IP:$port$1" || true
 }
 
 transport="" path=""
-for cand in "sse:/sse" "http:/mcp"; do
+for cand in "http:/mcp" "sse:/sse"; do # /sse: snaps from before the Streamable HTTP switch
   t="${cand%%:*}" p="${cand#*:}"
   code="$(probe "$p")"
   if [ "$code" = "200" ] || [ "$code" = "400" ] || [ "$code" = "405" ] || [ "$code" = "406" ]; then
