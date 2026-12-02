@@ -52,3 +52,14 @@ async def test_restrict_local_address():
     open_mw = restrict_local_address(app, "0.0.0.0")
     await open_mw({"type": "http", "server": ("10.0.0.5", 8000)}, None, send)
     assert sent.count("app") == 2
+
+
+def test_bugit_mcp_command_exits_2_without_key(monkeypatch):
+    from typer.testing import CliRunner
+
+    from bugit_v2.apps.mcp_server import app
+
+    monkeypatch.delenv("BUGIT_MCP_API_KEY", raising=False)
+    result = CliRunner().invoke(app, ["--port", "8123"])
+    assert result.exit_code == 2
+    assert "API key is required" in result.output

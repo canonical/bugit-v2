@@ -22,6 +22,7 @@ dependencies = [
 
 [project.scripts]
 bugit-v2 = "bugit_v2.apps.app:cli_app"
+bugit-mcp = "bugit_v2.apps.mcp_server:app"
 
 [dependency-groups]
 dev = [

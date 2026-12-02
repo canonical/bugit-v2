@@ -1,4 +1,4 @@
-"""Entry point for `bugit-v2 mcp`"""
+"""Server setup for `bugit-mcp` (src/bugit_v2/apps/mcp_server.py)"""
 
 import asyncio
 import os

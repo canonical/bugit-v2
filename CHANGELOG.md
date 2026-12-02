@@ -3,7 +3,7 @@
 ## Added
 
 - MCP playbook/`bugit` skill: the user selects the failed tests first, then the severity (preselected from the chosen tests)
-- `bugit-v2 mcp`: headless MCP server (Streamable HTTP at `/mcp`, Bearer API key) that lets an AI agent triage Checkbox failures, collect and grep logs (PII-redacted) and file bugs after explicit human approval
+- `bugit-mcp` (`src/bugit_v2/apps/mcp_server.py`): headless MCP server (Streamable HTTP at `/mcp`, Bearer API key) that lets an AI agent triage Checkbox failures, collect and grep logs (PII-redacted) and file bugs after explicit human approval
 - MCP drafts follow the bugit-v2 report format and fields; new read-only `get_draft` tool previews the final report
 - `local` MCP tracker that files reports to a directory on the device without a login, plus a copy-paste quick start prompt in the README
 - Socket-activated `bugit.mcp` snap daemon, configured with `snap set bugit mcp.bind-address=... mcp.api-key=...`
