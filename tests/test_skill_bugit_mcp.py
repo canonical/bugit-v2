@@ -142,8 +142,8 @@ def test_attach_files_flag_lists_every_file_grouped(capsys):
 
 def test_cmd_triage_warns_on_cross_submission_selection(capsys):
     calls: list[str] = []
-    triage_args: dict = {}
-    start_args: dict = {}
+    triage_args: dict[str, object] = {}
+    start_args: dict[str, object] = {}
 
     class FakeClient:
         def call(self, tool, **args):
@@ -218,7 +218,7 @@ def mcp_url(request, tmp_path, monkeypatch):
     mcp = MCPServer("t")
 
     @mcp.tool()
-    def echo(text: str) -> dict:
+    def echo(text: str) -> dict[str, str]:
         return {"echo": text}
 
     @mcp.tool()

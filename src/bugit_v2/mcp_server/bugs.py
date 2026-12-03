@@ -224,10 +224,9 @@ class BugService:
             )
         tracker = tracker or self._default_tracker
         self._tracker(tracker)
-        if logs_job_id is not None:
-            logs_dir = self._job_dir(logs_job_id)  # raises ValueError if unknown
+        logs_dir = self._job_dir(logs_job_id) if logs_job_id is not None else None
         if attach_logs:
-            if logs_job_id is None:
+            if logs_dir is None:
                 raise ValueError("attach_logs needs a logs_job_id")
             attach_logs = _validate_attach_logs(logs_dir, attach_logs)
 

@@ -211,7 +211,7 @@ class CheckboxService:
         kind, path = self._resolve(submission_id)
         if kind == "session":
             out = CheckboxSession(path).get_job_output(test_id)
-            return dict(out) if out else None
+            return {k: out[k] for k in ("stdout", "stderr", "comments")} if out else None
         for r in read_simple_submission(path).base.results:
             if r.full_id == test_id:
                 return {

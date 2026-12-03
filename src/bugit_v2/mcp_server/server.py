@@ -7,6 +7,7 @@ import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import GenericAlias
 from typing import Any, Literal
 
 from mcp import MCPError
@@ -49,6 +50,10 @@ class _Approval(BaseModel):
     approve: bool = Field(description="Submit this bug report now?")
 
 
+class _LogSelection(BaseModel):
+    files: list[str]
+
+
 async def ask_user_approval(ctx: Context, message: str) -> bool:
     """Ask the human directly (MCP elicitation) when the client supports it.
 
@@ -82,10 +87,12 @@ async def ask_log_selection(ctx: Context, names: Sequence[str]) -> list[str] | N
         return None
     if not supported:
         return None
+    files_type: Any = GenericAlias(list, getattr(Literal, "__getitem__")(tuple(names)))
     schema = create_model(
         "_LogSelection",
+        __base__=_LogSelection,
         files=(
-            list[Literal[tuple(names)]],  # type: ignore[valid-type]
+            files_type,
             Field(
                 default=[], description="Logs to upload with the bug (none by default)"
             ),
@@ -683,7 +690,7 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
     checkbox = CheckboxService(submission_dirs=submission_dirs)
     jobs = JobManager(
         cfg.work_dir / "jobs",
-        make_collector(checkbox, LOG_NAME_TO_COLLECTOR),
+        make_collector(checkbox, dict(LOG_NAME_TO_COLLECTOR.items())),
         redact=redactor.redact,
     )
     auth = AuthService(
@@ -729,7 +736,7 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
         bugs=bugs,
         auth=auth,
         logstore=LogStore(redactor),
-        log_catalog=describe_collectors(LOG_NAME_TO_COLLECTOR),
+        log_catalog=describe_collectors(dict(LOG_NAME_TO_COLLECTOR.items())),
         machine_info=get_standard_info,
         dut_defaults=dut_defaults,
     )

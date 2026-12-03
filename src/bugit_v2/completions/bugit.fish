@@ -28,6 +28,8 @@ function __bugit_valopts --argument-names path
             printf '%s\n' '-s' '--checkbox-submission' '-cb' '--checkbox-bin-path'
         case 'dut-info set'
             printf '%s\n' '-c' '--cid' '-k' '--sku' '-p' '--project' '-ja' '--jira-assignee' '-la' '--lp-assignee' '-pt' '--platform-tags' '-t' '--tags'
+        case 'mcp'
+            printf '%s\n' '--api-key' '--bind-address' '--port'
     end
 end
 
@@ -46,6 +48,8 @@ function __bugit_path
             set path 'list-sessions'
         case 'bugit.dut-info'
             set path 'dut-info'
+        case 'bugit.mcp' 'bugit-mcp'
+            set path 'mcp'
         case '*'
             return 1
     end
@@ -202,3 +206,17 @@ complete -c 'bugit.dut-info' -n "__bugit_at 'dut-info set'" -o 'la' -l 'lp-assig
 complete -c 'bugit.dut-info' -n "__bugit_at 'dut-info set'" -o 'pt' -l 'platform-tags' -r -f -d 'Platform Tags'
 complete -c 'bugit.dut-info' -n "__bugit_at 'dut-info set'" -s 't' -l 'tags' -r -f -d 'Additional tags on Jira'
 complete -c 'bugit.dut-info' -n "__bugit_at 'dut-info set'" -s 'h' -l 'help' -d 'Show this message and exit'
+
+# bugit.mcp
+complete -c 'bugit.mcp' -f
+complete -c 'bugit.mcp' -n "__bugit_at 'mcp'" -l 'api-key' -r -f -d 'Bearer API key clients must send'
+complete -c 'bugit.mcp' -n "__bugit_at 'mcp'" -l 'bind-address' -r -f -d 'Address to listen on (default 127.0.0.1)'
+complete -c 'bugit.mcp' -n "__bugit_at 'mcp'" -l 'port' -r -f -d 'Port to listen on (default 8000)'
+complete -c 'bugit.mcp' -n "__bugit_at 'mcp'" -s 'h' -l 'help' -d 'Show this message and exit'
+
+# bugit-mcp
+complete -c 'bugit-mcp' -f
+complete -c 'bugit-mcp' -n "__bugit_at 'mcp'" -l 'api-key' -r -f -d 'Bearer API key clients must send'
+complete -c 'bugit-mcp' -n "__bugit_at 'mcp'" -l 'bind-address' -r -f -d 'Address to listen on (default 127.0.0.1)'
+complete -c 'bugit-mcp' -n "__bugit_at 'mcp'" -l 'port' -r -f -d 'Port to listen on (default 8000)'
+complete -c 'bugit-mcp' -n "__bugit_at 'mcp'" -s 'h' -l 'help' -d 'Show this message and exit'

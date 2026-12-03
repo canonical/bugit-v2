@@ -17,9 +17,11 @@ SERVICES = ("launchpad", "jira", "local")
 class LaunchpadLoginFlow(Protocol):
     def begin(self) -> str:
         """Start a login, return the URL the human must open"""
+        ...
 
     def complete(self, auth_file: Path) -> bool:
         """Save the credentials to auth_file if the human has approved. Never blocks"""
+        ...
 
 
 class RealLaunchpadLoginFlow:

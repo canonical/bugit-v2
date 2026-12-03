@@ -28,7 +28,10 @@ def test_busy_predicates(tmp_path):
     from bugit_v2.mcp_server.bugs import BugService
     from bugit_v2.mcp_server.jobs import JobManager
 
-    jm = JobManager(tmp_path, lambda *a, **k: None)
+    async def collector(target, ctx, progress):
+        pass
+
+    jm = JobManager(tmp_path, collector)
     assert jm.has_running() is False
     bs = BugService({}, job_dir=lambda j: tmp_path)
     assert bs.has_drafts() is False
@@ -45,12 +48,15 @@ async def test_restrict_local_address():
     async def send(m):
         sent.append(m.get("status"))
 
+    async def receive():
+        return {"type": "http.request"}
+
     mw = restrict_local_address(app, "127.0.0.1")
-    await mw({"type": "http", "server": ("127.0.0.1", 8000)}, None, send)
-    await mw({"type": "http", "server": ("10.0.0.5", 8000)}, None, send)
+    await mw({"type": "http", "server": ("127.0.0.1", 8000)}, receive, send)
+    await mw({"type": "http", "server": ("10.0.0.5", 8000)}, receive, send)
     assert sent[0] == "app" and 403 in sent and sent.count("app") == 1
     open_mw = restrict_local_address(app, "0.0.0.0")
-    await open_mw({"type": "http", "server": ("10.0.0.5", 8000)}, None, send)
+    await open_mw({"type": "http", "server": ("10.0.0.5", 8000)}, receive, send)
     assert sent.count("app") == 2
 
 

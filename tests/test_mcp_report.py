@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from bugit_v2.mcp_server.bugs import Draft
 from bugit_v2.mcp_server.report import SECTION_NAMES, format_preview, render_description
 
@@ -41,7 +43,7 @@ def test_render_without_context_keeps_empty_cid_sku():
 
 
 def make_draft(**kw) -> Draft:
-    base = dict(
+    base = Draft(
         draft_id="d",
         title="T",
         description="[Summary]\nbody\n",
@@ -51,7 +53,7 @@ def make_draft(**kw) -> Draft:
         project="somerville",
         created_at=0.0,
     )
-    return Draft(**{**base, **kw})
+    return replace(base, **kw)
 
 
 def test_preview_shows_what_will_be_submitted_for_launchpad():

@@ -21,10 +21,12 @@ class FakeCheckbox:
         return {"kind": "session", "failed_at": "2026-01-01T00:00:00+00:00"}
 
     def collector_input(self, submission_id: str):
-        return SimpleNamespace(checkbox_session=None, checkbox_submission=None, job_id=None)
+        return SimpleNamespace(
+            checkbox_session=None, checkbox_submission=None, job_id=None
+        )
 
 
-def make_fake(name: str, fail: bool = False, calls: list | None = None):
+def make_fake(name: str, fail: bool = False, calls: list[str] | None = None):
     async def collect(target: Path, inp, on_output):
         if calls is not None:
             calls.append(name)
@@ -56,7 +58,9 @@ async def test_runs_all_collectors_and_writes_context(tmp_path: Path):
 async def test_one_failure_does_not_stop_others_and_is_recorded(tmp_path: Path):
     cols = {"a": make_fake("a", fail=True), "b": make_fake("b")}
     msgs: list[str] = []
-    await make_collector(FakeCheckbox(), cols, ("a", "b"))(tmp_path, CollectContext(), msgs.append)
+    await make_collector(FakeCheckbox(), cols, ("a", "b"))(
+        tmp_path, CollectContext(), msgs.append
+    )
     assert (tmp_path / "b.log").exists()
     assert "a exploded" in (tmp_path / "collector-errors.txt").read_text()
     assert any("a" in m and "failed" in m.lower() for m in msgs)
@@ -65,18 +69,24 @@ async def test_one_failure_does_not_stop_others_and_is_recorded(tmp_path: Path):
 async def test_all_failing_fails_the_job(tmp_path: Path):
     cols = {"a": make_fake("a", fail=True)}
     with pytest.raises(RuntimeError, match="No logs"):
-        await make_collector(FakeCheckbox(), cols, ("a",))(tmp_path, CollectContext(), lambda m: None)
+        await make_collector(FakeCheckbox(), cols, ("a",))(
+            tmp_path, CollectContext(), lambda m: None
+        )
 
 
 async def test_unknown_names_are_ignored(tmp_path: Path):
     cols = {"a": make_fake("a")}
-    await make_collector(FakeCheckbox(), cols, ("a", "missing"))(tmp_path, CollectContext(), lambda m: None)
+    await make_collector(FakeCheckbox(), cols, ("a", "missing"))(
+        tmp_path, CollectContext(), lambda m: None
+    )
     assert (tmp_path / "a.log").exists()
 
 
 async def test_no_submission_means_no_job_output_lookup(tmp_path: Path):
     cb = FakeCheckbox()
-    await make_collector(cb, {"a": make_fake("a")}, ("a",))(tmp_path, CollectContext("bad/test", None), lambda m: None)
+    await make_collector(cb, {"a": make_fake("a")}, ("a",))(
+        tmp_path, CollectContext("bad/test", None), lambda m: None
+    )
     assert cb.calls == []
 
 

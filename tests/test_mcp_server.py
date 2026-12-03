@@ -2,9 +2,12 @@ import asyncio
 import json
 import time
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
+from mcp.server.mcpserver import Context
+from pydantic import ValidationError
 
 from bugit_v2.mcp_server.authstate import AuthService
 from bugit_v2.mcp_server.bugs import BugService, Draft
@@ -14,7 +17,7 @@ from bugit_v2.mcp_server.config import McpConfig
 from bugit_v2.mcp_server.jobs import JobManager
 from bugit_v2.mcp_server.logstore import LogStore
 from bugit_v2.mcp_server.redact import Redactor
-from bugit_v2.mcp_server.server import build_server
+from bugit_v2.mcp_server.server import ask_log_selection, build_server
 from bugit_v2.models.dut_info import DutInfo
 from tests.test_mcp_checkbox import make_session
 
@@ -63,7 +66,7 @@ class FakeFlow:
     def begin(self) -> str:
         return "https://login"
 
-    def complete(self, p: Path) -> bool:
+    def complete(self, auth_file: Path) -> bool:
         return False
 
 
@@ -126,6 +129,31 @@ async def call(server, name: str, **args):
         return json.loads(text)
     except ValueError:
         return text
+
+
+async def test_log_selection_schema_uses_offered_names():
+    async def elicit(*, message, schema):
+        assert schema.model_json_schema()["properties"]["files"]["items"]["enum"] == [
+            "a.log",
+            "b.log",
+        ]
+        with pytest.raises(ValidationError):
+            schema(files=["other.log"])
+        return SimpleNamespace(action="accept", data=schema(files=["b.log"]))
+
+    ctx = cast(
+        Context,
+        cast(
+            object,
+            SimpleNamespace(
+                request_context=SimpleNamespace(
+                    session=SimpleNamespace(check_client_capability=lambda _: True)
+                ),
+                elicit=elicit,
+            ),
+        ),
+    )
+    assert await ask_log_selection(ctx, ["a.log", "b.log"]) == ["b.log"]
 
 
 async def test_exposes_exactly_the_spec_tools(env):

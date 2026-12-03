@@ -1,12 +1,13 @@
 import asyncio
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from bugit_v2.mcp_server.jobs import CollectContext, JobManager
 
 
-async def wait_done(m: JobManager, job_id: str, timeout: float = 2.0) -> dict:
+async def wait_done(m: JobManager, job_id: str, timeout: float = 2.0) -> dict[str, Any]:
     async with asyncio.timeout(timeout):
         while (st := m.status(job_id))["status"] == "running":
             await asyncio.sleep(0.01)
@@ -30,7 +31,9 @@ async def test_job_lifecycle_completed(tmp_path: Path):
     assert st["error"] is None
     assert "collecting dmesg" in st["messages"]
     d = m.job_dir(job_id)
-    assert (d / "dmesg.log").read_text() == "ctx=com.canonical.certification::wifi/connect\n"
+    assert (
+        d / "dmesg.log"
+    ).read_text() == "ctx=com.canonical.certification::wifi/connect\n"
     assert d.is_relative_to(tmp_path)
 
 
@@ -49,7 +52,7 @@ async def test_archives_are_expanded_after_collection(tmp_path: Path):
     import gzip
 
     async def gz(target, ctx, progress):
-        with gzip.open(target / "x.log.gz", "wb") as g:
+        with gzip.GzipFile(target / "x.log.gz", "wb") as g:
             g.write(b"hi")
 
     m = JobManager(tmp_path, gz)

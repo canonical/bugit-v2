@@ -5,8 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from bugit_v2.bug_report_submitters.jira_submitter import JiraBasicAuth
 from bugit_v2.mcp_server.bugs import Draft
 from bugit_v2.mcp_server.trackers import JiraTracker, LaunchpadTracker
+from bugit_v2.models.bug_report import BugReport
 
 
 def make_draft(
@@ -22,10 +24,11 @@ def make_draft(
 
 class FakeSubmitter:
     def __init__(self) -> None:
-        self.report = None
+        self.report: BugReport | None = None
         self.uploads: list[tuple[str, list[str]]] = []
         self.finalized = False
-        self.auth = None
+        self.auth: JiraBasicAuth | None = None
+        self.raw_uploads: list[tuple[str | None, str]] = []
 
     def submit(self, report):
         self.report = report
@@ -61,6 +64,7 @@ def test_launchpad_submit_builds_report_and_uploads_logs(logs_dir: Path):
         "tracker": "launchpad",
     }
     r = sub.report
+    assert r is not None
     assert (r.title, r.description, r.project) == ("Title", "Body", "PROJ")
     assert list(r.additional_tags) == ["wifi", "regression"]
     assert r.checkbox_session is None and r.job_id is None
@@ -81,6 +85,7 @@ def test_jira_submit_sets_credentials(logs_dir: Path):
     sub = FakeSubmitter()
     t = JiraTracker(lambda: sub, credentials=lambda: ("e@x.io", "tok"))
     out = t.submit(make_draft(), logs_dir)
+    assert sub.auth is not None
     assert sub.auth.email == "e@x.io" and sub.auth.token == "tok"
     assert out["url"] == "https://bugs.example/123"
 
@@ -120,6 +125,7 @@ def test_submit_maps_every_bugit_field_and_job_context():
     )
     t.submit(d, None)
     r = sub.report
+    assert r is not None
     assert (r.severity, r.issue_file_time, r.status, r.series) == (
         "low",
         "after_reboot",
@@ -140,6 +146,7 @@ def test_jira_gets_the_same_mapping():
     d = make_draft(logs=None)
     d = dataclasses.replace(d, submission_id="session:s1", test_case="a::b")
     t.submit(d, None)
+    assert sub.report is not None
     assert sub.report.job_id == "a::b" and sub.report.severity == "highest"
 
 

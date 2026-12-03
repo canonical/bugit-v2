@@ -9,8 +9,12 @@ CREDS = SCRIPTS / "credentials.sh"
 
 
 def run(
-    script: Path, *args: str, cred_file: Path, extra_env: dict | None = None, **kw
-) -> subprocess.CompletedProcess:
+    script: Path,
+    *args: str,
+    cred_file: Path,
+    extra_env: dict[str, str] | None = None,
+    **kw,
+) -> subprocess.CompletedProcess[str]:
     env = {
         k: v
         for k, v in os.environ.items()
@@ -119,7 +123,7 @@ def test_status_lists_only_the_chosen_trackers_settings(tmp_path):
     )
     path = f"{fake.parent}:{os.environ['PATH']}"
 
-    def status(tracker: str) -> dict:
+    def status(tracker: str) -> dict[str, object]:
         result = run(
             SCRIPTS / "configure.sh",
             "--status",
@@ -161,7 +165,7 @@ def test_configure_pushes_jira_credentials_only_for_jira(tmp_path):
         "COPILOT_MCP_CONFIG": str(tmp_path / "mcp.json"),
     }
 
-    def configure(*tracker: str) -> list:
+    def configure(*tracker: str) -> list[str]:
         log.write_text("")
         result = run(
             SCRIPTS / "configure.sh",
@@ -188,7 +192,7 @@ def test_configure_tells_ssh_failure_apart_from_a_missing_snap(tmp_path):
     sshpass = bin_dir / "sshpass"
     cred = write(tmp_path / "c", "SSHPASS=pw\n")
 
-    def configure(ssh_rc: int) -> subprocess.CompletedProcess:
+    def configure(ssh_rc: int) -> subprocess.CompletedProcess[str]:
         sshpass.write_text(f"#!/bin/sh\ncat >/dev/null\nexit {ssh_rc}\n")
         sshpass.chmod(0o755)
         return run(

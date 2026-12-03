@@ -112,10 +112,8 @@ def format_preview(
 ) -> str:  # noqa: F821
     """What the user is about to file, including what the submitter appends"""
 
-    def csv(items: object) -> str:
-        return (
-            ", ".join(items) if items else ""
-        )  # pyright: ignore[reportGeneralTypeIssues]
+    def csv(items: Sequence[str]) -> str:
+        return ", ".join(items)
 
     lines = [
         f"Tracker: {draft.tracker}",

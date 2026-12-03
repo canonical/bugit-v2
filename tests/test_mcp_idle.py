@@ -3,12 +3,20 @@ import asyncio
 from bugit_v2.mcp_server.idle import IdleTracker, watch_idle
 
 
+async def receive():
+    return {"type": "http.request"}
+
+
+async def send(message):
+    pass
+
+
 async def run_request(tracker: IdleTracker, app_body):
     async def app(scope, receive, send):
         await app_body()
 
     mw = tracker.wrap(app)
-    await mw({"type": "http"}, None, None)
+    await mw({"type": "http"}, receive, send)
 
 
 async def test_tracks_in_flight_requests_and_resets_clock():
@@ -47,7 +55,7 @@ async def test_lifespan_scopes_are_not_counted():
     async def app(scope, receive, send):
         seen.append(tracker.active)
 
-    await tracker.wrap(app)({"type": "lifespan"}, None, None)
+    await tracker.wrap(app)({"type": "lifespan"}, receive, send)
     assert seen == [0]
 
 
