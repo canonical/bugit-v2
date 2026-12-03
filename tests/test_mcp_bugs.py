@@ -52,7 +52,9 @@ def test_draft_does_not_submit(parts):
     assert lp.submitted == []
     d = svc.get_draft(draft_id)
     assert d.description == "Body by <USER>"
-    assert d.tags == ["wifi"] and d.project == "oem-priority" and d.tracker == "launchpad"
+    assert (
+        d.tags == ["wifi"] and d.project == "oem-priority" and d.tracker == "launchpad"
+    )
 
 
 @pytest.mark.parametrize(
@@ -147,7 +149,10 @@ def test_draft_carries_bugit_fields_and_redacts_free_text(parts):
         test_case="a::b",
     )
     assert (d.severity, d.issue_file_time, d.status, d.series) == (
-        "low", "after_reboot", "Confirmed", "noble",
+        "low",
+        "after_reboot",
+        "Confirmed",
+        "noble",
     )
     assert d.platform_tags == ["numbat-hello"] and d.impacted_vendors == ["intel"]
     assert d.assignee == "alice"  # identity, not free text: must stay exact
@@ -212,3 +217,84 @@ def test_attach_logs_rejects_bad_names(parts, name):
 def test_attach_logs_needs_job(parts):
     with pytest.raises(ValueError, match="logs_job_id"):
         parts[0].draft_bug("T", "D", [], None, attach_logs=["a"])
+
+
+def test_expired_drafts_do_not_keep_the_daemon_busy(parts):
+    svc, _, _, _, clock = parts
+    svc.draft_bug("T", "D", [], None)
+    assert svc.has_drafts()
+    clock["t"] += 61
+    assert not svc.has_drafts()
+
+
+def test_overlapping_confirmations_and_edits_are_rejected(parts):
+    import threading
+
+    svc, lp, *_ = parts
+    entered, release = threading.Event(), threading.Event()
+    orig = lp.submit
+
+    def slow(draft, logs_dir):
+        entered.set()
+        release.wait(5)
+        return orig(draft, logs_dir)
+
+    lp.submit = slow
+    draft_id = svc.draft_bug("T", "D", [], None)
+    first = threading.Thread(target=svc.confirm_submission, args=(draft_id,))
+    first.start()
+    assert entered.wait(5)
+    with pytest.raises(ValueError, match="already being submitted"):
+        svc.confirm_submission(draft_id)
+    with pytest.raises(ValueError, match="being submitted"):
+        svc.update_draft(draft_id, title="T2")
+    release.set()
+    first.join(5)
+    assert len(lp.submitted) == 1
+
+
+def test_confirm_refuses_a_draft_changed_after_approval(parts):
+    svc, lp, *_ = parts
+    draft_id = svc.draft_bug("T", "D", [], None)
+    approved = svc.get_draft(draft_id)
+    svc.update_draft(draft_id, title="Changed")
+    with pytest.raises(ValueError, match="changed"):
+        svc.confirm_submission(draft_id, approved)
+    assert lp.submitted == []
+
+
+def test_partial_submission_retries_only_the_uploads(parts):
+    from bugit_v2.mcp_server.bugs import PartialSubmission
+
+    svc, lp, *_ = parts
+
+    class Pending:
+        url = "http://x/9"
+
+        def __init__(self) -> None:
+            self.runs = 0
+            self.discarded = False
+
+        def run(self):
+            self.runs += 1
+            return {"url": self.url, "id": "9"}
+
+        def discard(self):
+            self.discarded = True
+
+    pending = Pending()
+
+    def created_then_failed(draft, logs_dir):
+        lp.submitted.append((draft, logs_dir))
+        raise PartialSubmission({"url": pending.url}, pending, OSError("upload"))
+
+    lp.submit = created_then_failed
+    draft_id = svc.draft_bug("T", "D", [], None)
+    with pytest.raises(RuntimeError, match="filed at http://x/9"):
+        svc.confirm_submission(draft_id)
+    assert svc.filed_url(draft_id) == "http://x/9"
+    with pytest.raises(ValueError, match="already filed"):
+        svc.update_draft(draft_id, title="T2")
+    assert svc.confirm_submission(draft_id)["id"] == "9"
+    assert len(lp.submitted) == 1 and pending.runs == 1
+    assert not svc.has_drafts()

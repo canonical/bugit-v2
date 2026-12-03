@@ -1,6 +1,6 @@
 """Bug report layout, identical to what the bugit-v2 TUI editor produces"""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Final
 
 from bugit_v2.mcp_server.collector import (
@@ -107,6 +107,49 @@ def _job_output_block(tracker: str, job_output: Mapping[str, str]) -> str:
     return "\n\n".join(parts)
 
 
+type JobOutput = Mapping[str, str]
+type JobOutputSource = Callable[[str, str], JobOutput | None]
+
+
+def redacted_job_output(
+    get_job_output: JobOutputSource,
+    redact: Callable[[str], str],
+    submission_id: str | None,
+    test_case: str | None,
+) -> dict[str, str] | None:
+    """The job output shown in the preview AND filed with the bug, PII-redacted"""
+    if not (submission_id and test_case):
+        return None
+    try:
+        raw = get_job_output(submission_id, test_case)
+    except Exception:
+        return None
+    return {k: redact(str(v)) for k, v in raw.items()} if raw else None
+
+
+def body_with_job_output(
+    tracker: str, description: str, job_output: JobOutput | None
+) -> str:
+    """The description plus the [Job Output] block, as handed to the submitter
+    (which appends [Stage] itself)"""
+    if not job_output:
+        return description
+    return f"{description}\n\n[Job Output]\n\n{_job_output_block(tracker, job_output)}"
+
+
+def long_job_outputs(job_output: JobOutput | None) -> dict[str, str]:
+    """job_<name>.txt attachment -> content, for each output too long for the description"""
+    return {
+        f"job_{k}.txt": str(v)
+        for k, v in (job_output or {}).items()
+        if len(str(v)) >= MAX_JOB_OUTPUT_LEN
+    }
+
+
+def stage_block(draft: "Draft") -> str:
+    return f"[Stage]\n{pretty_issue_file_times[draft.issue_file_time]}"
+
+
 def format_preview(
     draft: "Draft", job_output: Mapping[str, str] | None
 ) -> str:  # noqa: F821
@@ -131,8 +174,7 @@ def format_preview(
     )
     if draft.tracker == "launchpad":
         lines += [f"Status: {draft.status}", f"Series: {draft.series or ''}"]
-    out = "\n".join(lines) + f"\n\nTitle: {draft.title}\n\n{draft.description}"
-    out += f"\n\n[Stage]\n{pretty_issue_file_times[draft.issue_file_time]}"
-    if job_output:
-        out += "\n\n[Job Output]\n\n" + _job_output_block(draft.tracker, job_output)
-    return out
+    body = body_with_job_output(draft.tracker, draft.description, job_output)
+    return (
+        "\n".join(lines) + f"\n\nTitle: {draft.title}\n\n{body}\n\n{stage_block(draft)}"
+    )

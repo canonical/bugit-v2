@@ -70,6 +70,8 @@ def test_preview_shows_what_will_be_submitted_for_launchpad():
     assert "[Summary]\nbody" in out
     assert "[Stage]\nRight after it happened" in out
     assert "[Job Output]\n" in out and "Job stdout\n----\nout" in out
+    # same order as filed: the submitter appends [Stage] after the description
+    assert out.index("[Job Output]") < out.index("[Stage]")
 
 
 def test_preview_names_highest_severity_per_tracker():

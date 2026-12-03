@@ -110,12 +110,15 @@ if [ ${#args[@]} -gt 0 ]; then
   dut "bugit.dut-info set ${args[*]}" >&2 || { echo "bugit.dut-info rejected a value (details above); fix it and run again" >&2; exit 5; }
 fi
 
-# The token travels over stdin only, never on a command line
+# Secrets travel over stdin or the environment only, never on a command line
+# (other local users can read process arguments)
 if [ -n "${BUGIT_JIRA_EMAIL:-}" ] && [ -n "${BUGIT_JIRA_TOKEN:-}" ] \
   && { [ -z "$TRACKER" ] || [ "$TRACKER" = jira ]; }; then
   tmpf="$(dut 'umask 077; mktemp')"
-  jq -nc --arg e "$BUGIT_JIRA_EMAIL" --arg t "$BUGIT_JIRA_TOKEN" '{email:$e, token:$t}' | dut "cat > $tmpf"
-  dut_sudo "sh -c 'mkdir -p $(dirname $JIRA_CREDS) && install -m 600 -o root $tmpf $JIRA_CREDS; rc=\$?; rm -f $tmpf; exit \$rc'" >/dev/null \
+  BUGIT_JIRA_EMAIL="$BUGIT_JIRA_EMAIL" BUGIT_JIRA_TOKEN="$BUGIT_JIRA_TOKEN" \
+    jq -nc '{email:env.BUGIT_JIRA_EMAIL, token:env.BUGIT_JIRA_TOKEN}' | dut "cat > $tmpf"
+  # owned by the DUT user so the bugit TUI can still read/refresh it; the root daemon reads any file
+  dut_sudo "sh -c 'mkdir -p $(dirname $JIRA_CREDS) && install -m 600 -o $(q "$USER_NAME") $tmpf $JIRA_CREDS; rc=\$?; rm -f $tmpf; exit \$rc'" >/dev/null \
     || { echo "could not store the Jira credentials on $IP" >&2; exit 5; }
   applied+=(jira_credentials)
 fi
@@ -140,8 +143,9 @@ port="${port:-8000}"
 dut_sudo "snap start --enable bugit.mcp" >/dev/null 2>&1 || true
 
 probe() { # path -> http status (responses may stream, so cap time and ignore curl timeout code)
-  curl -s -o /dev/null -m 5 -w '%{http_code}' -H "Authorization: Bearer $key" \
-    -H 'Accept: text/event-stream, application/json' "http://$IP:$port$1" || true
+  printf 'Authorization: Bearer %s\n' "$key" \
+    | curl -s -o /dev/null -m 5 -w '%{http_code}' -H @- \
+      -H 'Accept: text/event-stream, application/json' "http://$IP:$port$1" || true
 }
 
 transport="" path=""
@@ -158,8 +162,9 @@ url="http://$IP:$port$path"
 mkdir -p "$(dirname "$CONFIG")"
 [ -f "$CONFIG" ] || echo '{"mcpServers":{}}' > "$CONFIG"
 tmp="$(mktemp)"
-jq --arg n "$NAME" --arg t "$transport" --arg u "$url" --arg k "Bearer $key" \
-  '.mcpServers[$n] = {type:$t, url:$u, headers:{Authorization:$k}, tools:["*"]}' "$CONFIG" > "$tmp"
+BUGIT_MCP_AUTH="Bearer $key" jq --arg n "$NAME" --arg t "$transport" --arg u "$url" \
+  '.mcpServers[$n] = {type:$t, url:$u, headers:{Authorization:env.BUGIT_MCP_AUTH}, tools:["*"]}' \
+  "$CONFIG" > "$tmp"
 chmod 600 "$tmp" && mv "$tmp" "$CONFIG"
 
 jq -n --arg n "$NAME" --arg t "$transport" --arg u "$url" --arg c "$CONFIG" \

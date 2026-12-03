@@ -212,3 +212,57 @@ def test_configure_tells_ssh_failure_apart_from_a_missing_snap(tmp_path):
         assert unreachable.returncode == 3
         assert "cannot reach ubuntu@1.2.3.4 over SSH" in unreachable.stderr
         assert "not installed" not in unreachable.stderr
+
+
+def test_configure_keeps_secrets_off_command_lines(tmp_path: Path):
+    import json
+    import shutil
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    argv = tmp_path / "argv.log"
+    # fake DUT: answers the commands configure.sh sends over ssh
+    (bin_dir / "sshpass").write_text(
+        f"""#!/bin/bash
+printf '%s\\n' "sshpass $*" >> {argv}
+cmd="${{@: -1}}"
+case "$cmd" in
+  *"snap get bugit mcp.bind-address"*) echo 0.0.0.0 ;;
+  *"snap get bugit mcp.api-key"*) echo SECRETKEY ;;
+  *mktemp*) echo /tmp/tmp.creds ;;
+  *listen-stream*) echo 8000 ;;
+  *) cat >/dev/null ;;
+esac
+"""
+    )
+    (bin_dir / "curl").write_text(
+        f"#!/bin/bash\nprintf '%s\\n' \"curl $*\" >> {argv}\ncat >/dev/null\necho -n 200\n"
+    )
+    jq = shutil.which("jq")
+    (bin_dir / "jq").write_text(
+        f'#!/bin/bash\nprintf \'%s\\n\' "jq $*" >> {argv}\nexec {jq} "$@"\n'
+    )
+    for f in bin_dir.iterdir():
+        f.chmod(0o755)
+    config = tmp_path / "mcp-config.json"
+    creds = write(
+        tmp_path / "creds",
+        "SSHPASS=pw\nBUGIT_JIRA_EMAIL=me@x.io\nBUGIT_JIRA_TOKEN=TOKEN123\n",
+    )
+    r = run(
+        SCRIPTS / "configure.sh",
+        "--tracker",
+        "jira",
+        "10.0.0.1",
+        cred_file=creds,
+        extra_env={
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "COPILOT_MCP_CONFIG": str(config),
+        },
+    )
+    assert r.returncode == 0, r.stderr
+    log = argv.read_text()
+    assert "SECRETKEY" not in log and "TOKEN123" not in log and "pw" not in log.split()
+    assert "install -m 600 -o ubuntu" in log
+    server = json.loads(config.read_text())["mcpServers"]["bugit-10.0.0.1"]
+    assert server["headers"] == {"Authorization": "Bearer SECRETKEY"}

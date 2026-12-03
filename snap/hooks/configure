@@ -11,6 +11,8 @@
 set -e
 
 URL_FILE="$SNAP_DATA/jira-server-url"
+# set when a setting the running MCP daemon only reads at startup changed
+RESTART_MCP=""
 
 OLD_JIRA_SERVER=""
 if [ -f "$URL_FILE" ]; then
@@ -37,11 +39,8 @@ fi
 # whenever the server changes to force re-authentication
 if [ "$JIRA_SERVER" != "$OLD_JIRA_SERVER" ]; then
     rm -f /tmp/jira_submitter-credentials.json
-    # the MCP daemon reads JIRA_SERVER once at startup, so restart it if
-    # it is currently running (socket activation brings it back on demand)
-    if snapctl services bugit.mcp 2>/dev/null | grep -Eq ' active( |$)'; then
-        snapctl restart bugit.mcp || true
-    fi
+    # the MCP daemon reads JIRA_SERVER once at startup
+    RESTART_MCP=1
 fi
 
 # Configures the AI Log Collector, an experimental LLM-driven collector.
@@ -81,6 +80,8 @@ fi
 # A random API key is generated when none is set.
 MCP_BIND="$(snapctl get mcp.bind-address)"
 MCP_KEY="$(snapctl get mcp.api-key)"
+OLD_MCP_BIND="$(cat "$SNAP_DATA/mcp-bind-address" 2>/dev/null || true)"
+OLD_MCP_KEY="$(cat "$SNAP_DATA/mcp-api-key" 2>/dev/null || true)"
 
 if [ -n "$MCP_BIND" ]; then
     if ! printf '%s' "$MCP_BIND" | grep -Eq '^[0-9A-Fa-f:.]+$'; then
@@ -96,4 +97,16 @@ if [ -n "$MCP_KEY" ]; then
     (umask 077; printf '%s' "$MCP_KEY" > "$SNAP_DATA/mcp-api-key")
 elif [ ! -s "$SNAP_DATA/mcp-api-key" ]; then
     (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$SNAP_DATA/mcp-api-key")
+fi
+
+if [ "$MCP_BIND" != "$OLD_MCP_BIND" ] \
+    || [ "$(cat "$SNAP_DATA/mcp-api-key" 2>/dev/null || true)" != "$OLD_MCP_KEY" ]; then
+    RESTART_MCP=1
+fi
+
+# Restart once, after every setting is written, so a running daemon drops the
+# old key / bind address (socket activation brings it back on demand)
+if [ -n "$RESTART_MCP" ] \
+    && snapctl services bugit.mcp 2>/dev/null | grep -Eq ' active( |$)'; then
+    snapctl restart bugit.mcp || true
 fi

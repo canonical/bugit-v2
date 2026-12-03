@@ -119,12 +119,14 @@ then read `errors`/`logs`, write a real root-cause explanation of *why* the test
 restatement of the exception text), and call `update_draft()` with it before showing anything to
 the user; `draft_bug()` remains available as a manual fallback for drafting a bug
 section-by-section. Drafts use the same report layout as the TUI (`[Summary]`,
-`[Steps to Reproduce]`, ..., `[Additional Information]`, then `[Stage]` and `[Job Output]` on
-submit) and carry the same fields (severity, stage, platform tags, impacted features/vendors,
+`[Steps to Reproduce]`, ..., `[Additional Information]`, then the redacted `[Job Output]` and
+`[Stage]` on submit) and carry the same fields (severity, stage, platform tags, impacted features/vendors,
 assignee, LP status/series). `get_draft()` previews exactly what will be filed. Nothing is filed
-without an approved `confirm_submission()`. Log the user into Launchpad/Jira via
+without an approved `confirm_submission()`; if the bug is created but an attachment upload fails,
+calling it again with the same draft only retries the uploads. Log the user into Launchpad/Jira via
 `check_auth_status()` / `get_login_url()`. Use `tracker="local"` to file to a directory on the
-device (`report.md` + one `<collector>.tar.xz` per log group) without any login.
+device (`report.md`, `job_<name>.txt` for long job output and one `<collector>.tar.xz` per log
+group) without any login.
 
 ### Copilot CLI: `/bugit <ip>`
 

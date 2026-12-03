@@ -10,7 +10,8 @@
    Paste the `Attached logs` line verbatim.
    Chosen files are always uploaded as one `<group>.tar.xz` per group. The `sosreport` group
    (listed only if collected) is the original `sosreport-*.tar.xz`, uploaded as-is.
-6. Run `M submit <ip> <draft_id> --approved`. Show the id or URL.
+6. Run `M submit <ip> <draft_id> --approved`. Show the id or URL. If it says the bug was filed
+   but finishing it failed, run the same command again: only the uploads are retried.
 
 A Job Output (stdout, stderr or comments) of 3000 characters or more is too big for the
 description. `submit` uploads it as its own `job_<name>.txt` attachment, and the draft box

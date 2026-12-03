@@ -30,6 +30,7 @@ from bugit_v2.mcp_server.report import (
     MAX_PREVIEW_OUTPUT,
     SECTION_NAMES,
     format_preview,
+    redacted_job_output,
     render_description,
 )
 from bugit_v2.mcp_server.triage import (
@@ -296,15 +297,12 @@ def build_server(
         )
 
     def _preview(draft: Any) -> str:
-        output = None
-        if draft.submission_id and draft.test_case:
-            try:
-                raw = checkbox.get_job_output(draft.submission_id, draft.test_case)
-            except Exception:
-                raw = None
-            output = (
-                {k: logstore.redact(str(v)) for k, v in raw.items()} if raw else None
-            )
+        output = redacted_job_output(
+            checkbox.get_job_output,
+            logstore.redact,
+            draft.submission_id,
+            draft.test_case,
+        )
         return format_preview(draft, output)
 
     async def _create_draft(
@@ -622,13 +620,17 @@ def build_server(
 
     @tool
     async def get_draft(draft_id: str) -> str:
-        """Use this after draft_bug() to get the exact report that will be filed, laid out as in bugit-v2 (metadata, title, description sections, Stage and Job Output). ALWAYS show it to the user in full and wait for explicit approval before confirm_submission(). Read-only."""
+        """Use this after draft_bug() to get the exact report that will be filed, laid out as in bugit-v2 (metadata, title, description sections, Job Output and Stage). ALWAYS show it to the user in full and wait for explicit approval before confirm_submission(). Read-only."""
         return await blocking(lambda: _preview(bugs.get_draft(draft_id)))()
 
     @tool
     async def confirm_submission(draft_id: str, ctx: Context) -> dict[str, Any]:
-        """Executes the FINAL, IRREVERSIBLE submission of a draft to the issue tracker. NEVER call this without the user's explicit approval of the draft in this conversation. Needs a draft_id from draft_bug() and a logged-in tracker (see check_auth_status())."""
+        """Executes the FINAL, IRREVERSIBLE submission of a draft to the issue tracker. NEVER call this without the user's explicit approval of the draft in this conversation. Needs a draft_id from draft_bug() and a logged-in tracker (see check_auth_status()). If it reports that the bug was filed but finishing it failed, call it again with the same draft_id: only the remaining attachment uploads are retried, no duplicate bug is created."""
         draft = bugs.get_draft(draft_id)
+        if url := bugs.filed_url(draft_id):
+            # already approved and filed; only the remaining uploads are retried
+            logger.info("Resuming the uploads of %s", url)
+            return await blocking(bugs.confirm_submission)(draft_id)
         if draft.logs_job_id and not draft.attach_logs:
             files = await blocking(logstore.list_files)(jobs.job_dir(draft.logs_job_id))
             names = [f["name"] for f in files if not is_unpacked_sosreport(f["name"])]
@@ -643,7 +645,7 @@ def build_server(
             raise ValueError(
                 "The user declined to submit this draft; do not retry without asking."
             )
-        return await blocking(bugs.confirm_submission)(draft_id)
+        return await blocking(bugs.confirm_submission)(draft_id, draft)
 
     return mcp
 
@@ -701,18 +703,23 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
         validate_jira=default_validate_jira(JIRA_SERVER_ADDRESS),
     )
 
+    def job_output(submission_id: str, test_case: str) -> dict[str, str] | None:
+        return redacted_job_output(
+            checkbox.get_job_output, redactor.redact, submission_id, test_case
+        )
+
     trackers = {
-        "local": LocalTracker(cfg.work_dir / "reports"),
+        "local": LocalTracker(cfg.work_dir / "reports", job_output),
         "launchpad": LaunchpadTracker(
             LaunchpadSubmitter if is_prod() else MockLaunchpadSubmitter,
             cfg.default_project,
-            report_source=checkbox.collector_input,
+            job_output=job_output,
         ),
         "jira": JiraTracker(
             JiraSubmitter if is_prod() else MockJiraSubmitter,
             cfg.default_project,
             auth.jira_credentials,
-            report_source=checkbox.collector_input,
+            job_output=job_output,
         ),
     }
     bugs = BugService(

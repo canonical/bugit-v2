@@ -1,7 +1,6 @@
 import dataclasses
 import tarfile
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -96,19 +95,14 @@ def test_jira_submit_without_credentials_fails():
         t.submit(make_draft(), None)
 
 
-class _ShortSession:
-    def get_job_output(self, job_id: str):
-        return {"stdout": "out"}
-
-
-def _source(submission_id: str):
-    assert submission_id == "session:s1"
-    return SimpleNamespace(checkbox_session=_ShortSession(), checkbox_submission=None)
+def _output(submission_id: str, test_case: str):
+    assert (submission_id, test_case) == ("session:s1", "a::b")
+    return {"stdout": "out"}
 
 
 def test_submit_maps_every_bugit_field_and_job_context():
     sub = FakeSubmitter()
-    t = LaunchpadTracker(lambda: sub, report_source=_source)
+    t = LaunchpadTracker(lambda: sub, job_output=_output)
     d = make_draft(logs=None)
     d = dataclasses.replace(
         d,
@@ -136,13 +130,16 @@ def test_submit_maps_every_bugit_field_and_job_context():
     assert list(r.impacted_features) == ["wifi"] and list(r.impacted_vendors) == [
         "intel"
     ]
-    # lets the submitter append [Job Output] exactly like the TUI
-    assert isinstance(r.checkbox_session, _ShortSession) and r.job_id == "a::b"
+    # the approved [Job Output] is in the description; the submitter must not
+    # reread (and append) the raw session output
+    assert r.checkbox_session is None and r.checkbox_submission is None
+    assert r.job_id == "a::b"
+    assert r.description == "Body\n\n[Job Output]\n\nJob stdout\n----\nout"
 
 
 def test_jira_gets_the_same_mapping():
     sub = FakeSubmitter()
-    t = JiraTracker(lambda: sub, credentials=lambda: ("e", "t"), report_source=_source)
+    t = JiraTracker(lambda: sub, credentials=lambda: ("e", "t"), job_output=_output)
     d = make_draft(logs=None)
     d = dataclasses.replace(d, submission_id="session:s1", test_case="a::b")
     t.submit(d, None)
@@ -210,10 +207,6 @@ def test_sosreport_tarball_is_uploaded_as_is_without_size_limit(
 
 
 def test_long_job_output_is_attached_as_a_file():
-    class Session:
-        def get_job_output(self, job_id: str):
-            return {"stdout": "x" * 5000, "stderr": "short", "comments": ""}
-
     sub = FakeSubmitter()
     sub.raw_uploads = []
     sub.upload_attachment = lambda path, filename=None: sub.raw_uploads.append(
@@ -222,9 +215,71 @@ def test_long_job_output_is_attached_as_a_file():
     t = JiraTracker(
         lambda: sub,
         credentials=lambda: ("e", "t"),
-        report_source=lambda _: SimpleNamespace(
-            checkbox_session=Session(), checkbox_submission=None
-        ),
+        job_output=lambda *_: {"stdout": "x" * 5000, "stderr": "short", "comments": ""},
     )
     t.submit(dataclasses.replace(make_draft(logs=None), submission_id="session:s1", test_case="a::b"), None)  # fmt: skip
     assert sub.raw_uploads == [("job_stdout.txt", "x" * 5000)]
+
+
+def _with_job(d: Draft, tracker: str = "x") -> Draft:
+    return dataclasses.replace(d, tracker=tracker, submission_id="s", test_case="a::b")
+
+
+def test_launchpad_long_output_uses_the_previewed_placeholder():
+    from bugit_v2.mcp_server.report import format_preview
+
+    out = {"stdout": "x" * 5000}
+    sub = FakeSubmitter()
+    sub.upload_attachment = lambda path, filename=None: None
+    d = _with_job(make_draft(logs=None), "launchpad")
+    LaunchpadTracker(lambda: sub, job_output=lambda *_: out).submit(d, None)
+    assert sub.report is not None
+    assert "x" * 5000 not in sub.report.description
+    assert "It's in the job_stdout.txt file" in sub.report.description
+    assert sub.report.description in format_preview(d, out)
+
+
+def test_local_tracker_writes_the_previewed_report(tmp_path: Path) -> None:
+    from bugit_v2.mcp_server.report import format_preview
+    from bugit_v2.mcp_server.trackers import LocalTracker
+
+    out = {"stdout": "<USER> failed", "stderr": "e" * 5000}
+    d = _with_job(make_draft(logs=None), "local")
+    res = LocalTracker(tmp_path, job_output=lambda *_: out).submit(d, None)
+    report = (Path(res["path"]) / "report.md").read_text()
+    body = report.split("\n\n", 2)[2].strip()
+    assert format_preview(d, out).endswith(body)
+    assert "[Job Output]" in body and "[Stage]" in body
+    assert (Path(res["path"]) / "job_stderr.txt").read_text() == "e" * 5000
+
+
+class FlakyUploads(FakeSubmitter):
+    def __init__(self) -> None:
+        super().__init__()
+        self.created = 0
+        self.fail_next_upload = True
+
+    def submit(self, report):
+        self.created += 1
+        yield from super().submit(report)
+
+    def upload_attachment(self, path: Path, filename: str | None = None):
+        if self.fail_next_upload:
+            self.fail_next_upload = False
+            raise ConnectionError("upload failed")
+        super().upload_attachment(path, filename)
+
+
+def test_failed_upload_resumes_without_creating_another_issue(logs_dir: Path):
+    from bugit_v2.mcp_server.bugs import PartialSubmission
+
+    sub = FlakyUploads()
+    t = LaunchpadTracker(lambda: sub)
+    with pytest.raises(PartialSubmission) as exc:
+        t.submit(make_draft(attach_logs=["dmesg-of-boot-0.log"]), logs_dir)
+    assert exc.value.result["url"] == "https://bugs.example/123"
+    assert not sub.finalized
+    assert exc.value.pending.run()["id"] == "123"
+    assert sub.created == 1
+    assert sub.uploads == [("dmesg.tar.xz", ["dmesg-of-boot-0.log"])]
+    assert sub.finalized

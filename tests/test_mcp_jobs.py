@@ -108,3 +108,10 @@ async def test_submission_ref_reaches_collector(tmp_path: Path):
     m = JobManager(tmp_path, spy)
     await wait_done(m, m.start("t", submission_id="sess-1"))
     assert seen["sub"] == "sess-1"
+
+
+def test_job_dirs_of_an_earlier_daemon_are_removed(tmp_path: Path):
+    (tmp_path / "old-job").mkdir()
+    (tmp_path / "old-job" / "dmesg.log").write_text("x")
+    JobManager(tmp_path, lambda *_: asyncio.sleep(0))
+    assert list(tmp_path.iterdir()) == []

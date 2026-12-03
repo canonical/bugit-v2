@@ -2,6 +2,7 @@
 
 import re
 import secrets
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -74,6 +75,27 @@ def _validate_attach_logs(logs_dir: Path, names: Sequence[str]) -> list[str]:
     return out
 
 
+class PendingUploads(Protocol):
+    """What is left to do for an issue that already exists on the tracker"""
+
+    url: str
+
+    def run(self) -> dict[str, Any]: ...
+
+    def discard(self) -> None: ...
+
+
+class PartialSubmission(Exception):
+    """The issue was created but its attachments/finalization failed"""
+
+    def __init__(
+        self, result: dict[str, Any], pending: PendingUploads, error: BaseException
+    ) -> None:
+        super().__init__(f"{type(error).__name__}: {error}")
+        self.result = result
+        self.pending = pending
+
+
 class BugTracker(Protocol):
     def submit(self, draft: Draft, logs_dir: Path | None) -> dict[str, Any]: ...
 
@@ -98,6 +120,11 @@ class BugService:
         self._ttl = draft_ttl
         self._now = now
         self._drafts: dict[str, Draft] = {}
+        # MCP tools run in worker threads: guards the draft state below
+        self._lock = threading.RLock()
+        self._submitting: set[str] = set()
+        # drafts whose issue exists but whose attachments still need uploading
+        self._pending: dict[str, PendingUploads] = {}
 
     @property
     def default_tracker(self) -> str:
@@ -155,20 +182,31 @@ class BugService:
             parts=parts,
             attach_logs=attach_logs,
         )
-        self._drafts[draft.draft_id] = draft
+        with self._lock:
+            self._drafts[draft.draft_id] = draft
         return draft.draft_id
 
     def update_draft(self, draft_id: str, **changes: Any) -> Draft:
         """Replace fields of an existing draft (same draft_id), with the same validation"""
-        old = self.get_draft(draft_id)
-        unknown = set(changes) - set(_UPDATABLE)
-        if unknown:
-            raise ValueError(f"Cannot update {sorted(unknown)}")
-        values = {f: getattr(old, f) for f in _UPDATABLE}
-        values.update({k: v for k, v in changes.items() if v is not None})
-        draft = self._build(old.draft_id, old.created_at, **values)
-        self._drafts[draft_id] = draft
-        return draft
+        with self._lock:
+            old = self.get_draft(draft_id)
+            if draft_id in self._submitting:
+                raise ValueError(
+                    f"The draft {draft_id!r} is being submitted and cannot be changed"
+                )
+            if draft_id in self._pending:
+                raise ValueError(
+                    f"The bug of draft {draft_id!r} was already filed and cannot be "
+                    "changed; call confirm_submission() to finish uploading its attachments"
+                )
+            unknown = set(changes) - set(_UPDATABLE)
+            if unknown:
+                raise ValueError(f"Cannot update {sorted(unknown)}")
+            values = {f: getattr(old, f) for f in _UPDATABLE}
+            values.update({k: v for k, v in changes.items() if v is not None})
+            draft = self._build(old.draft_id, old.created_at, **values)
+            self._drafts[draft_id] = draft
+            return draft
 
     def _build(
         self,
@@ -253,26 +291,86 @@ class BugService:
             attach_logs=list(attach_logs),
         )
 
+    def _expired(self, draft: Draft) -> bool:
+        return (
+            draft.draft_id not in self._submitting
+            and self._now() - draft.created_at > self._ttl
+        )
+
+    def _drop(self, draft_id: str) -> None:
+        self._drafts.pop(draft_id, None)
+        pending = self._pending.pop(draft_id, None)
+        if pending is not None:
+            pending.discard()
+
     def has_drafts(self) -> bool:
-        return bool(self._drafts)
+        with self._lock:
+            for d in [d for d in self._drafts.values() if self._expired(d)]:
+                self._drop(d.draft_id)
+            return bool(self._drafts)
 
     def get_draft(self, draft_id: str) -> Draft:
-        draft = self._drafts.get(draft_id)
-        if draft is None:
-            raise ValueError(f"Unknown draft_id {draft_id!r}; call draft_bug() first")
-        if self._now() - draft.created_at > self._ttl:
-            del self._drafts[draft_id]
-            raise ValueError(f"The draft {draft_id!r} expired; call draft_bug() again")
-        return draft
+        with self._lock:
+            draft = self._drafts.get(draft_id)
+            if draft is None:
+                raise ValueError(
+                    f"Unknown draft_id {draft_id!r}; call draft_bug() first"
+                )
+            if self._expired(draft):
+                self._drop(draft_id)
+                raise ValueError(
+                    f"The draft {draft_id!r} expired; call draft_bug() again"
+                )
+            return draft
 
-    def confirm_submission(self, draft_id: str) -> dict[str, Any]:
-        draft = self.get_draft(draft_id)
-        logs_dir = (
-            self._job_dir(draft.logs_job_id)
-            if draft.logs_job_id and draft.attach_logs
-            else None
-        )
-        result = self._tracker(draft.tracker).submit(draft, logs_dir)
-        # only consume the draft after success so a transient failure can be retried
-        del self._drafts[draft_id]
-        return result
+    def filed_url(self, draft_id: str) -> str | None:
+        """The URL of the bug already filed for this draft whose uploads are unfinished"""
+        with self._lock:
+            pending = self._pending.get(draft_id)
+            return pending.url if pending else None
+
+    def confirm_submission(
+        self, draft_id: str, expected: Draft | None = None
+    ) -> dict[str, Any]:
+        """Files the draft. expected: the draft the user approved; refuse if it changed since"""
+        with self._lock:
+            draft = self.get_draft(draft_id)
+            if draft_id in self._submitting:
+                raise ValueError(
+                    f"The draft {draft_id!r} is already being submitted; wait for it"
+                )
+            if expected is not None and draft != expected:
+                raise ValueError(
+                    f"The draft {draft_id!r} changed after it was approved; "
+                    "show the new preview and ask again"
+                )
+            self._submitting.add(draft_id)
+            pending = self._pending.get(draft_id)
+        done = False
+        try:
+            if pending is not None:
+                result = pending.run()
+            else:
+                logs_dir = (
+                    self._job_dir(draft.logs_job_id)
+                    if draft.logs_job_id and draft.attach_logs
+                    else None
+                )
+                result = self._tracker(draft.tracker).submit(draft, logs_dir)
+            done = True
+            return result
+        except PartialSubmission as e:
+            with self._lock:
+                self._pending[draft_id] = e.pending
+            raise RuntimeError(
+                f"The bug was filed at {e.result.get('url')} but finishing it failed "
+                f"({e}). Call confirm_submission() with the same draft_id to retry "
+                "only the remaining uploads; do NOT draft it again."
+            ) from e
+        finally:
+            with self._lock:
+                self._submitting.discard(draft_id)
+                # only consume the draft after success so a failure can be retried
+                if done:
+                    self._drafts.pop(draft_id, None)
+                    self._pending.pop(draft_id, None)

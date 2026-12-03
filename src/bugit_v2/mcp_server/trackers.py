@@ -5,18 +5,22 @@ import shutil
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
-from bugit_v2.mcp_server.bugs import Draft
+from bugit_v2.mcp_server.bugs import Draft, PartialSubmission
 from bugit_v2.mcp_server.collector import (
     collector_for_file,
     is_sosreport_archive,
     is_unpacked_sosreport,
 )
+from bugit_v2.mcp_server.report import (
+    body_with_job_output,
+    long_job_outputs,
+    stage_block,
+)
 from bugit_v2.models.bug_report import BugReport
-from bugit_v2.utils.constants import MAX_JOB_OUTPUT_LEN
 
 logger = logging.getLogger(__name__)
 
@@ -61,33 +65,38 @@ def _pack_logs(
     return archives + raw
 
 
-type ReportSource = Callable[[str], Any]
+type JobOutputFor = Callable[[str, str], Mapping[str, str] | None]
+
+
+def _job_output(
+    draft: Draft, job_output: JobOutputFor | None
+) -> Mapping[str, str] | None:
+    """The redacted output the user approved in the preview (never the raw session)"""
+    if job_output is None or not (draft.submission_id and draft.test_case):
+        return None
+    return job_output(draft.submission_id, draft.test_case)
 
 
 def _report(
-    draft: Draft, project: str | None, report_source: ReportSource | None = None
+    draft: Draft, project: str | None, output: Mapping[str, str] | None
 ) -> BugReport:
     if not project:
         raise ValueError(
             "No project to file the bug in; pass project= to draft_bug() "
             "or configure a default project"
         )
-    # gives the submitter the checkbox data it needs to append [Job Output]
-    source = (
-        report_source(draft.submission_id)
-        if report_source and draft.submission_id
-        else None
-    )
+    # no checkbox session/submission: the submitters would append the raw
+    # (unredacted) output, so the approved [Job Output] goes in the description
     return BugReport(
         report_id=uuid.uuid4(),
         title=draft.title,
-        description=draft.description,
+        description=body_with_job_output(draft.tracker, draft.description, output),
         project=project,
         severity=draft.severity,
         issue_file_time=draft.issue_file_time,
-        checkbox_session=source.checkbox_session if source else None,
-        checkbox_submission=source.checkbox_submission if source else None,
-        job_id=draft.test_case if source else None,
+        checkbox_session=None,
+        checkbox_submission=None,
+        job_id=draft.test_case if output else None,
         assignee=draft.assignee,
         platform_tags=list(draft.platform_tags),
         additional_tags=list(draft.tags),
@@ -98,36 +107,76 @@ def _report(
     )
 
 
-def _long_job_outputs(report: BugReport, out_dir: Path) -> list[Path]:
-    """Writes each job output too long for the description to out_dir/job_<name>.txt"""
-    if not (report.checkbox_session and report.job_id):
-        return []
-    output = report.checkbox_session.get_job_output(report.job_id) or {}
+def _stage_attachments(
+    output: Mapping[str, str] | None,
+    logs_dir: Path | None,
+    only: Collection[str] | None,
+    out_dir: Path,
+) -> list[Path]:
+    """Writes every attachment to out_dir before the issue exists, so a packing
+    failure never leaves a half-filed bug"""
     files: list[Path] = []
-    for k, v in output.items():
-        if len(str(v)) >= MAX_JOB_OUTPUT_LEN:
-            f = out_dir / f"job_{k}.txt"
-            f.write_text(str(v))
-            files.append(f)
+    for name, text in long_job_outputs(output).items():
+        f = out_dir / name
+        f.write_text(text)
+        files.append(f)
+    if logs_dir is not None:
+        files += _pack_logs(logs_dir, out_dir, only)
     return files
+
+
+class _SubmitterUploads:
+    """Uploads still owed to an issue created by `submitter`; run() resumes them"""
+
+    def __init__(
+        self,
+        submitter: Any,
+        result: dict[str, Any],
+        files: list[Path],
+        staging: Path,
+    ) -> None:
+        self._submitter = submitter
+        self._result = result
+        self._files = files
+        self._staging = staging
+        self._finalized = False
+        self.url: str = result["url"]
+
+    def run(self) -> dict[str, Any]:
+        try:
+            while self._files:
+                f = self._files[0]
+                self._submitter.upload_attachment(f, f.name)
+                self._files.pop(0)
+            if not self._finalized:
+                self._submitter.finalize()
+                self._finalized = True
+        except Exception as e:
+            raise PartialSubmission(self._result, self, e) from e
+        self.discard()
+        return self._result
+
+    def discard(self) -> None:
+        shutil.rmtree(self._staging, ignore_errors=True)
 
 
 def _run_submitter(
     submitter: Any,
     report: BugReport,
+    output: Mapping[str, str] | None,
     logs_dir: Path | None,
-    only: Collection[str] | None = None,
-) -> str:
-    for _ in submitter.submit(report):
-        pass
-    with tempfile.TemporaryDirectory() as tmp:
-        for f in _long_job_outputs(report, Path(tmp)):
-            submitter.upload_attachment(f, f.name)
-        if logs_dir is not None:
-            for archive in _pack_logs(logs_dir, Path(tmp), only):
-                submitter.upload_attachment(archive, archive.name)
-    submitter.finalize()
-    return submitter.bug_url
+    only: Collection[str] | None,
+    result: Callable[[str], dict[str, Any]],
+) -> dict[str, Any]:
+    staging = Path(tempfile.mkdtemp(prefix="bugit-mcp-upload-"))
+    try:
+        files = _stage_attachments(output, logs_dir, only, staging)
+        for _ in submitter.submit(report):
+            pass
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return _SubmitterUploads(submitter, result(submitter.bug_url), files, staging).run()
 
 
 class LaunchpadTracker:
@@ -135,24 +184,27 @@ class LaunchpadTracker:
         self,
         submitter_factory: Callable[[], Any],
         default_project: str | None = None,
-        report_source: ReportSource | None = None,
+        job_output: JobOutputFor | None = None,
     ) -> None:
         self._submitter_factory = submitter_factory
         self._default_project = default_project
-        self._report_source = report_source
+        self._job_output = job_output
 
     def submit(self, draft: Draft, logs_dir: Path | None) -> dict[str, Any]:
-        report = _report(
-            draft, draft.project or self._default_project, self._report_source
+        output = _job_output(draft, self._job_output)
+        report = _report(draft, draft.project or self._default_project, output)
+        return _run_submitter(
+            self._submitter_factory(),
+            report,
+            output,
+            logs_dir,
+            draft.attach_logs or None,
+            lambda url: {
+                "url": url,
+                "id": url.rstrip("/").rsplit("/", 1)[-1],
+                "tracker": "launchpad",
+            },
         )
-        url = _run_submitter(
-            self._submitter_factory(), report, logs_dir, draft.attach_logs or None
-        )
-        return {
-            "url": url,
-            "id": url.rstrip("/").rsplit("/", 1)[-1],
-            "tracker": "launchpad",
-        }
 
 
 class JiraTracker:
@@ -161,9 +213,9 @@ class JiraTracker:
         submitter_factory: Callable[[], Any],
         default_project: str | None = None,
         credentials: Callable[[], tuple[str, str] | None] = lambda: None,
-        report_source: ReportSource | None = None,
+        job_output: JobOutputFor | None = None,
     ) -> None:
-        self._report_source = report_source
+        self._job_output = job_output
         self._submitter_factory = submitter_factory
         self._default_project = default_project
         self._credentials = credentials
@@ -176,22 +228,31 @@ class JiraTracker:
             )
         from bugit_v2.bug_report_submitters.jira_submitter import JiraBasicAuth
 
-        report = _report(
-            draft, draft.project or self._default_project, self._report_source
-        )
+        output = _job_output(draft, self._job_output)
+        report = _report(draft, draft.project or self._default_project, output)
         submitter = self._submitter_factory()
         submitter.auth = JiraBasicAuth(*creds)
-        url = _run_submitter(submitter, report, logs_dir, draft.attach_logs or None)
-        return {"url": url, "id": url.rsplit("/", 1)[-1], "tracker": "jira"}
+        return _run_submitter(
+            submitter,
+            report,
+            output,
+            logs_dir,
+            draft.attach_logs or None,
+            lambda url: {"url": url, "id": url.rsplit("/", 1)[-1], "tracker": "jira"},
+        )
 
 
 class LocalTracker:
     """Files reports as directories on disk (report.md + one <collector>.tar.xz per log group); needs no account"""
 
-    def __init__(self, reports_dir: Path) -> None:
+    def __init__(
+        self, reports_dir: Path, job_output: JobOutputFor | None = None
+    ) -> None:
         self._dir = reports_dir
+        self._job_output = job_output
 
     def submit(self, draft: Draft, logs_dir: Path | None) -> dict[str, Any]:
+        output = _job_output(draft, self._job_output)
         self._dir.mkdir(parents=True, exist_ok=True)
         bug_id = uuid.uuid4().hex[:8]
         target = self._dir / bug_id
@@ -201,9 +262,14 @@ class LocalTracker:
             f"Severity: {draft.severity}",
             f"Tags: {', '.join([*draft.platform_tags, *draft.tags])}",
         ]
+        body = body_with_job_output(draft.tracker, draft.description, output)
         (target / "report.md").write_text(
-            f"# {draft.title}\n\n" + "\n".join(meta) + f"\n\n{draft.description}\n"
+            f"# {draft.title}\n\n"
+            + "\n".join(meta)
+            + f"\n\n{body}\n\n{stage_block(draft)}\n"
         )
+        for name, text in long_job_outputs(output).items():
+            (target / name).write_text(text)
         if logs_dir is not None:
             for f in _pack_logs(logs_dir, target, draft.attach_logs or None):
                 if f.parent != target:

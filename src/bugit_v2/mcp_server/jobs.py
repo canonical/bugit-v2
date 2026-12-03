@@ -55,6 +55,16 @@ class JobManager:
         self._max_running = max_running
         self._max_jobs = max_jobs
         self._jobs: dict[str, _Job] = {}
+        self._remove_orphans()
+
+    def _remove_orphans(self) -> None:
+        """Jobs live in memory only, so directories left by an earlier daemon
+        (e.g. before an idle exit) are unreachable: delete them to bound disk use"""
+        if not self._base.is_dir():
+            return
+        for d in self._base.iterdir():
+            if d.is_dir() and not d.is_symlink():
+                shutil.rmtree(d, ignore_errors=True)
 
     def _get(self, job_id: str) -> _Job:
         job = self._jobs.get(job_id) if isinstance(job_id, str) else None
