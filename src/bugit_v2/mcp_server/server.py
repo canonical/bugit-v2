@@ -675,7 +675,11 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
         default_validate_jira,
         default_validate_lp,
     )
-    from bugit_v2.mcp_server.collector import describe_collectors, make_collector
+    from bugit_v2.mcp_server.collector import (
+        describe_collectors,
+        make_collector,
+        reclaim_ownership,
+    )
     from bugit_v2.mcp_server.redact import Redactor
     from bugit_v2.mcp_server.trackers import JiraTracker, LaunchpadTracker, LocalTracker
     from bugit_v2.models.dut_info import get_saved_dut_info
@@ -692,7 +696,11 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
     checkbox = CheckboxService(submission_dirs=submission_dirs)
     jobs = JobManager(
         cfg.work_dir / "jobs",
-        make_collector(checkbox, dict(LOG_NAME_TO_COLLECTOR.items())),
+        make_collector(
+            checkbox,
+            dict(LOG_NAME_TO_COLLECTOR.items()),
+            reclaim=reclaim_ownership,
+        ),
         redact=redactor.redact,
     )
     auth = AuthService(

@@ -1,11 +1,14 @@
 """Glue between the async job manager and bugit's existing LogCollectors"""
 
 import logging
-from collections.abc import Mapping, Sequence
+import os
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
 from bugit_v2.mcp_server.jobs import CollectContext, Collector, Progress
+from bugit_v2.utils.async_subprocess import asp_check_call
+from bugit_v2.utils.constants import NSENTER_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +64,8 @@ def collector_for_file(name: str) -> str:
         return "nvidia-bug-report"
     if top.startswith("sosreport"):
         return "sosreport"
+    if top.startswith("oemlogs-"):
+        return "oem-getlogs"
     if top.endswith(".tar.xz"):
         return "checkbox-submission"
     simple = {
@@ -95,10 +100,26 @@ def resolve_names(
     return list(dict.fromkeys([*base, *extra]))
 
 
+Reclaim = Callable[[Path], Awaitable[None]]
+
+
+async def reclaim_ownership(target: Path) -> None:
+    """Privileged collectors run as root through NSENTER_PREFIX and leave
+    root-owned files (e.g. the 0600 sosreport tarball); hand them back to the
+    (non-root) daemon so it can read, unpack, upload and delete them"""
+    uid, gid = os.getuid(), os.getgid()
+    if uid == 0:
+        return
+    await asp_check_call(
+        [*NSENTER_PREFIX, "chown", "-R", f"{uid}:{gid}", str(target)], timeout=120
+    )
+
+
 def make_collector(
     checkbox: CheckboxLike,
     collectors: Mapping[str, Any],
     names: Sequence[str] = DEFAULT_LOGS,
+    reclaim: Reclaim | None = None,
 ) -> Collector:
     async def run(target: Path, ctx: CollectContext, progress: Progress) -> None:
         info: dict[str, Any] = {}
@@ -131,23 +152,31 @@ def make_collector(
 
         errors: list[str] = []
         succeeded = 0
-        for name in selected:
-            collector = collectors.get(name)
-            if collector is None:
-                continue
-            progress(f"starting {name}")
-            try:
-                await collector.collect(
-                    target,
-                    collector_input,
-                    lambda line, n=name: progress(f"{n}: {line.strip()}"),
-                )
-                succeeded += 1
-                progress(f"finished {name}")
-            except Exception as e:
-                logger.exception("collector %s failed", name)
-                errors.append(f"{name}: {type(e).__name__}: {e}")
-                progress(f"{name} failed: {e}")
+        try:
+            for name in selected:
+                collector = collectors.get(name)
+                if collector is None:
+                    continue
+                progress(f"starting {name}")
+                try:
+                    await collector.collect(
+                        target,
+                        collector_input,
+                        lambda line, n=name: progress(f"{n}: {line.strip()}"),
+                    )
+                    succeeded += 1
+                    progress(f"finished {name}")
+                except Exception as e:
+                    logger.exception("collector %s failed", name)
+                    errors.append(f"{name}: {type(e).__name__}: {e}")
+                    progress(f"{name} failed: {e}")
+        finally:
+            if reclaim is not None:
+                try:
+                    await reclaim(target)
+                except Exception as e:
+                    logger.exception("could not reclaim the ownership of %s", target)
+                    errors.append(f"reclaim-ownership: {type(e).__name__}: {e}")
 
         if errors:
             (target / "collector-errors.txt").write_text("\n".join(errors) + "\n")

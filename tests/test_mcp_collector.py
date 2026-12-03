@@ -74,6 +74,60 @@ async def test_all_failing_fails_the_job(tmp_path: Path):
         )
 
 
+async def test_reclaim_runs_after_collectors_even_when_they_all_fail(tmp_path: Path):
+    reclaimed: list[tuple[Path, bool]] = []
+
+    async def reclaim(target: Path) -> None:
+        reclaimed.append((target, (target / "b.log").exists()))
+
+    cols = {"a": make_fake("a", fail=True), "b": make_fake("b")}
+    await make_collector(FakeCheckbox(), cols, ("a", "b"), reclaim=reclaim)(
+        tmp_path, CollectContext(), lambda m: None
+    )
+    assert reclaimed == [(tmp_path, True)]
+
+    reclaimed.clear()
+    with pytest.raises(RuntimeError, match="No logs"):
+        await make_collector(FakeCheckbox(), {"a": cols["a"]}, ("a",), reclaim=reclaim)(
+            tmp_path, CollectContext(), lambda m: None
+        )
+    assert [t for t, _ in reclaimed] == [tmp_path]
+
+
+async def test_reclaim_failure_is_recorded_but_not_fatal(tmp_path: Path):
+    async def reclaim(target: Path) -> None:
+        raise PermissionError("sudo: a password is required")
+
+    await make_collector(FakeCheckbox(), {"a": make_fake("a")}, ("a",), reclaim=reclaim)(
+        tmp_path, CollectContext(), lambda m: None
+    )
+    assert (
+        "reclaim-ownership: PermissionError: sudo: a password is required"
+        in (tmp_path / "collector-errors.txt").read_text()
+    )
+
+
+async def test_reclaim_ownership_chowns_through_nsenter(tmp_path: Path, monkeypatch):
+    from bugit_v2.mcp_server import collector as mod
+
+    calls: list[list[str]] = []
+
+    async def fake_call(cmd, **kwargs):
+        calls.append(cmd)
+        return 0
+
+    monkeypatch.setattr(mod, "asp_check_call", fake_call)
+    monkeypatch.setattr(mod.os, "getuid", lambda: 1000)
+    monkeypatch.setattr(mod.os, "getgid", lambda: 1001)
+    await mod.reclaim_ownership(tmp_path)
+    assert calls == [[*mod.NSENTER_PREFIX, "chown", "-R", "1000:1001", str(tmp_path)]]
+
+    calls.clear()
+    monkeypatch.setattr(mod.os, "getuid", lambda: 0)
+    await mod.reclaim_ownership(tmp_path)
+    assert calls == []
+
+
 async def test_unknown_names_are_ignored(tmp_path: Path):
     cols = {"a": make_fake("a")}
     await make_collector(FakeCheckbox(), cols, ("a", "missing"))(

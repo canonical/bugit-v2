@@ -587,6 +587,9 @@ def test_collector_for_file_groups_collector_output():
     assert collector_for_file("dmesg-of-boot-abc.log") == "dmesg"
     assert collector_for_file("journalctl_3_days.log") == "journalctl-3-days"
     assert collector_for_file("snap_list.log") == "snap-list"
+    assert collector_for_file("oemlogs-host-20261203160657+0800.apport.gz") == (
+        "oem-getlogs"
+    )
     assert collector_for_file("context.txt") == "context"
     assert collector_for_file("job_stderr.txt") == "context"
     assert collector_for_file("mystery.bin") == "other"
