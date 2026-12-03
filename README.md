@@ -89,11 +89,13 @@ bugit-mcp --api-key SECRET --bind-address 127.0.0.1 --port 8000
 # or via env: BUGIT_MCP_API_KEY, BUGIT_MCP_BIND_ADDRESS, BUGIT_MCP_PORT
 ```
 
-As a snap, the daemon is socket-activated on port 8000 and exits when idle:
+As a snap, the daemon runs as a user service (as the login user, not root), is socket-activated on
+port 8000 and exits when idle. Privileged log collectors use password-less `sudo nsenter`:
 
 ```bash
+sudo snap set system experimental.user-daemons=true  # required once, before installing
 sudo snap set bugit mcp.bind-address=0.0.0.0 mcp.api-key=SECRET  # key is generated if unset
-sudo snap start bugit.mcp
+sudo snap start --users=all bugit.mcp  # or without sudo: snap start --user bugit.mcp
 ```
 
 Client config:

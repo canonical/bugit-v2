@@ -99,14 +99,24 @@ elif [ ! -s "$SNAP_DATA/mcp-api-key" ]; then
     (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$SNAP_DATA/mcp-api-key")
 fi
 
+# The daemon runs as the login user, not root: the key is readable by the 'sudo'
+# group only (the same group that gets password-less sudo, see snap/hooks/install)
+if [ -f "$SNAP_DATA/mcp-api-key" ]; then
+    chgrp sudo "$SNAP_DATA/mcp-api-key" 2>/dev/null || true
+    chmod 640 "$SNAP_DATA/mcp-api-key"
+fi
+
 if [ "$MCP_BIND" != "$OLD_MCP_BIND" ] \
     || [ "$(cat "$SNAP_DATA/mcp-api-key" 2>/dev/null || true)" != "$OLD_MCP_KEY" ]; then
     RESTART_MCP=1
 fi
 
 # Restart once, after every setting is written, so a running daemon drops the
-# old key / bind address (socket activation brings it back on demand)
+# old key / bind address (socket activation brings it back on demand).
+# It is a user service of every logged-in user (`--users=all`). Stop + start
+# rather than restart: restarting the socket while the service holds it fails.
 if [ -n "$RESTART_MCP" ] \
-    && snapctl services bugit.mcp 2>/dev/null | grep -Eq ' active( |$)'; then
-    snapctl restart bugit.mcp || true
+    && snapctl services bugit.mcp 2>/dev/null | grep -Eq '^bugit\.mcp +enabled'; then
+    snapctl stop --users=all bugit.mcp 2>/dev/null || true
+    snapctl start --users=all bugit.mcp 2>/dev/null || true
 fi

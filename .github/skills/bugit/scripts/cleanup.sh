@@ -49,7 +49,7 @@ if [ "$unbind" = 1 ]; then
   while IFS= read -r n; do
     ip="${n#bugit-}"
     if printf '%s\n' "$SSHPASS" | sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 \
-      "$user@$ip" "sudo -S -p '' $unset_cmd; sudo -S -p '' snap stop --disable bugit.mcp" >/dev/null 2>&1; then
+      "$user@$ip" "sudo -S -p '' $unset_cmd; sudo -S -p '' snap stop --disable --users=all bugit.mcp" >/dev/null 2>&1; then
       echo "unbound $ip" >&2
     else
       echo "warning: could not unbind $ip" >&2
