@@ -14,6 +14,8 @@ Usage:
   bugit_mcp.py call <ip> <tool> [JSON arguments]
 
 <test> is a label printed by `failures` or a bare test_id.
+`attach` and `submit` refuse to run until `ask_form.py approve --draft <draft_id>` has shown
+the latest draft box (any `edit` draws a new box, so show the form again).
 Needs only python3 >= 3.10 (standard library); speaks MCP over SSE or streamable HTTP.
 Exit codes: 0 ok, 1 usage or config error, 2 tool error, 3 server too old, 4 not logged in.
 """
@@ -78,6 +80,12 @@ def server_config_path() -> Path:
     return Path(
         os.environ.get("COPILOT_MCP_CONFIG", Path.home() / ".copilot/mcp-config.json")
     )
+
+
+# Not a draft id: every choice from the last `failures`, for `ask_form.py failures`
+FAILURES = "_failures"
+# Need the user to have seen the latest box via `ask_form.py approve --draft`
+GATED = {"attach", "submit"}
 
 
 def load_state() -> dict[str, Any]:
@@ -410,7 +418,9 @@ def start_job(c: Client, test: str, sub: str, logs: list[str] | None) -> str:
 
 
 def show_draft(draft_id: str, preview: str) -> None:
-    print(render(draft_id, preview))
+    box = render(draft_id, preview)
+    save_state(draft_id, box=box)
+    print(box)
 
 
 def option(row: dict[str, Any]) -> str:
@@ -441,6 +451,7 @@ def cmd_failures(c: Client, a: argparse.Namespace) -> int:
         for g in groups
     ]
     print(json.dumps(out, indent=1))
+    save_state(FAILURES, choices=[ch for g in out for ch in g["choices"]])
     return 0
 
 
@@ -699,9 +710,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise Usage(
                 "refusing to submit without --approved (the user must approve the draft)"
             )
-        if a.cmd == "submit" and not load_state().get(a.draft_id, {}).get(
-            "attach_chosen", True
-        ):
+        draft = load_state().get(a.draft_id, {}) if a.cmd in GATED else {}
+        if draft.get("box") and draft.get("approve_shown") != draft["box"]:
+            raise Usage(
+                "show the draft first: run `ask_form.py approve --draft "
+                f"{a.draft_id}` and pass its JSON to ask_user"
+            )
+        if a.cmd == "submit" and not draft.get("attach_chosen", True):
             raise Usage(
                 f"choose the logs first: `attach {a.ip} {a.draft_id}`, then "
                 "`--groups a,b`, `--select a,b`, `--all` or `--none`"

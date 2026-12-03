@@ -103,7 +103,7 @@ def _job_output_block(tracker: str, job_output: Mapping[str, str]) -> str:
         if tracker == "jira":
             parts.append(f"*Job {k}*\n{{noformat}}{text}{{noformat}}")
         else:
-            parts.append(f"Job {k}\n----\n{text or f'No {k} was found for this job'}")
+            parts.append(f"Job {k}\n----\n{text or f'No {k} found for this job'}")
     return "\n\n".join(parts)
 
 

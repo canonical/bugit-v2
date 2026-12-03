@@ -55,9 +55,16 @@ def test_failures_lists_every_choice_verbatim(capsys):
     assert properties["project"]["type"] == "string"
 
 
-def test_failures_without_lines_is_an_error(capsys):
+def test_failures_without_lines_uses_the_saved_choices(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
     assert ask_form.main(["failures"]) == 1
-    assert "--line" in capsys.readouterr().err
+    assert "M failures" in capsys.readouterr().err
+    lines = ["session:new | gfx/a | high", "session:old | net/b | n/a"]
+    drafts = {"_failures": {"choices": lines}}
+    (tmp_path / "bugit-drafts.json").write_text(json.dumps(drafts))
+    properties = run(["failures", "--missing", "cid"], capsys)["properties"]
+    assert properties["tests"]["items"]["enum"] == lines
+    assert "cid" in properties
 
 
 def test_severity_preselects_the_suggestion(capsys):
@@ -96,6 +103,22 @@ def test_approve_form_offers_the_three_decisions(capsys):
     properties = run(["approve"], capsys)["properties"]
     assert properties["decision"]["default"] == "approve"
     assert "changes" in properties
+
+
+def test_approve_form_shows_the_saved_box(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
+    (tmp_path / "bugit-drafts.json").write_text(json.dumps({"d1": {"box": "BOX"}}))
+    properties = run(["approve", "--draft", "d1"], capsys)["properties"]
+    assert properties["decision"]["description"].startswith("BOX\n")
+    drafts = json.loads((tmp_path / "bugit-drafts.json").read_text())
+    assert drafts["d1"] == {"box": "BOX", "approve_shown": "BOX"}
+    assert ask_form.main(["approve", "--draft", "nope"]) == 1
+    assert "M triage" in capsys.readouterr().err
+
+
+def test_missing_may_be_repeated(capsys):
+    argv = ["setup", "--missing", "cid", "--missing", "sku", "project"]
+    assert set(run(argv, capsys)["properties"]) == {"cid", "sku", "project"}
 
 
 def test_attach_offers_groups_only(capsys):

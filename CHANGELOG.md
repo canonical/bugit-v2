@@ -34,6 +34,7 @@
 - `bugit` skill: `M triage` prints `errors` and `logs` for every selected test before the draft box; `triage.md` makes the root-cause rewrite step mandatory
 - MCP: `list_failed_tests` now groups failures by submission (`submission_id`/`testplan_id`/`modified` with a nested `tests` list) instead of a flat list
 - `bugit` skill: `M failures` prints tests grouped by submission; `M triage` warns (but still files one bug) when the chosen tests span more than one submission; `triage.md`/`SKILL.md` make it explicit that the draft must be pasted verbatim into the agent's own chat response, not just referenced
+- `bugit` skill: the approve form (`ask_form.py approve --draft <draft_id>`) shows the latest draft box itself, so the agent no longer pastes it; `bugit_mcp.py attach`/`submit` refuse to run until that form has shown the latest box (again after every `edit`); `ask_form.py --missing` may be repeated; `ask_form.py failures` without `--line` lists every choice the last `bugit_mcp.py failures` printed, and `configure.sh` prints the API-key `notice` itself
 
 ## Fixed
 

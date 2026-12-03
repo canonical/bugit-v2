@@ -11,8 +11,10 @@ Usage:
   ask_form.py tracker
   ask_form.py setup [--missing project cid] [--tracker local]
   ask_form.py failures [--line "sub | test | high"]... [--missing project cid]
+                       (no --line: every choice the last `bugit_mcp.py failures` printed)
   ask_form.py severity [--from "sub | test | high"]... [--suggest high]  (severity, stage, sosreport)
-  ask_form.py approve
+  ask_form.py approve [--draft <draft_id>]  (shows the draft's latest box in the form and
+                                           unlocks `bugit_mcp.py attach`/`submit`)
   ask_form.py attach [--group collector]...
   ask_form.py --check '<the schema you drafted>'
 
@@ -21,7 +23,9 @@ Needs only python3 >= 3.10 (standard library). Exit 0 prints a schema object, 1 
 
 import argparse
 import json
+import os
 import sys
+from pathlib import Path
 from typing import Any
 
 SEVERITIES = ["highest", "high", "medium", "low", "lowest"]
@@ -161,11 +165,19 @@ def form_setup(missing: list[str], tracker: str) -> dict[str, Any]:
     return form("Fill in the missing bugit settings.", properties)
 
 
+def saved_failures() -> list[str]:
+    """Every choice `bugit_mcp.py failures` printed last"""
+    try:
+        lines = json.loads(drafts_path().read_text())["_failures"]["choices"]
+    except (OSError, ValueError, KeyError, TypeError):
+        lines = None
+    if not isinstance(lines, list) or not lines:
+        raise ValueError("no saved failures: run `M failures <ip>` first")
+    return lines
+
+
 def form_failures(lines: list[str], missing: list[str]) -> dict[str, Any]:
-    if not lines:
-        raise ValueError(
-            "no failure lines: pass --line for every choice from `M failures`"
-        )
+    lines = lines or saved_failures()
     properties = {
         "tests": multi(
             "tests", "Failed tests", "Select every line you want to file.", lines
@@ -207,11 +219,45 @@ def form_severity(suggest: str | None) -> dict[str, Any]:
     )
 
 
-def form_approve() -> dict[str, Any]:
+def drafts_path() -> Path:
+    """The bugit-drafts.json that `bugit_mcp.py` keeps next to the MCP config"""
+    config = os.environ.get(
+        "COPILOT_MCP_CONFIG", Path.home() / ".copilot/mcp-config.json"
+    )
+    return Path(config).with_name("bugit-drafts.json")
+
+
+def saved_box(draft_id: str) -> str:
+    """The box `bugit_mcp.py triage`/`edit` last drew for this draft"""
+    try:
+        box = json.loads(drafts_path().read_text())[draft_id]["box"]
+    except (OSError, ValueError, KeyError, TypeError):
+        box = None
+    if not isinstance(box, str) or not box:
+        raise ValueError(
+            f"no saved box for draft {draft_id}: run `M triage` or `M edit` first"
+        )
+    return box
+
+
+def mark_shown(draft_id: str, box: str) -> None:
+    """Lets `bugit_mcp.py attach`/`submit` run: this box went to the user"""
+    path = drafts_path()
+    state = json.loads(path.read_text())
+    state[draft_id]["approve_shown"] = box
+    path.write_text(json.dumps(state))
+
+
+def form_approve(box: str | None = None) -> dict[str, Any]:
+    decision = choice("decision", "Decision", DECISIONS, "approve")
+    where = "above"
+    if box:
+        decision["description"] = f"{box}\n\nPick one."
+        where = "in the Decision field"
     return form(
-        "Draft above. Choose approve, edit or reject.",
+        f"Review the draft {where}. Choose approve, edit or reject.",
         {
-            "decision": choice("decision", "Decision", DECISIONS, "approve"),
+            "decision": decision,
             "changes": {
                 "type": "string",
                 "title": "What should change?",
@@ -294,7 +340,11 @@ def build_parser() -> argparse.ArgumentParser:
         "setup", help="one text field per missing setting for the tracker"
     )
     p.add_argument(
-        "--missing", nargs="*", default=[], help="names from `configure.sh --status`"
+        "--missing",
+        nargs="*",
+        action="extend",
+        default=[],
+        help="names from `configure.sh --status`",
     )
     p.add_argument("--tracker", default="local", choices=TRACKERS)
 
@@ -304,7 +354,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--line", action="append", default=[], help="one choice line, verbatim"
     )
-    p.add_argument("--missing", nargs="*", default=[])
+    p.add_argument("--missing", nargs="*", action="extend", default=[])
 
     p = sub.add_parser("severity", help="severity and stage choice")
     p.add_argument(
@@ -318,7 +368,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="a chosen failures line; the highest severity in them is preselected",
     )
 
-    sub.add_parser("approve", help="approve/edit/reject form")
+    p = sub.add_parser("approve", help="approve/edit/reject form")
+    p.add_argument("--draft", help="draft id; its latest box is shown in the form")
 
     p = sub.add_parser("attach", help="multi-select of log groups")
     p.add_argument("--group", action="append", default=[], help="a log group name")
@@ -345,7 +396,10 @@ def main(argv: list[str]) -> int:
             suggest = args.suggest or highest_severity(args.lines)
             schema = form_severity(suggest)["requestedSchema"]
         elif args.form == "approve":
-            schema = form_approve()["requestedSchema"]
+            box = saved_box(args.draft) if args.draft else None
+            schema = form_approve(box)["requestedSchema"]
+            if args.draft:
+                mark_shown(args.draft, box)
         elif args.form == "attach":
             schema = form_attach(args.group)["requestedSchema"]
         else:

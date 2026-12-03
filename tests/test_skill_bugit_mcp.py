@@ -82,7 +82,10 @@ def test_flatten_groups_reconstructs_flat_rows_for_parse_tests():
     assert bugit_mcp.parse_tests(["gfx/a"], flat) == [("ns::gfx/a", "session:new")]
 
 
-def test_cmd_failures_prints_tests_grouped_by_submission(capsys):
+def test_cmd_failures_prints_tests_grouped_by_submission(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
+    bugit_mcp.save_state("d1", job_id="job1")
+
     class FakeClient:
         def call(self, tool, **args):
             assert tool == "list_failed_tests"
@@ -96,6 +99,10 @@ def test_cmd_failures_prints_tests_grouped_by_submission(capsys):
     assert out[0]["severity_hints"] == {
         out[0]["tests"][0]: {"cert_status": None, "suggested_severity": None}
     }
+    # every choice is saved for `ask_form.py failures`; drafts are kept
+    state = bugit_mcp.load_state()
+    assert state["_failures"]["choices"] == [ch for g in out for ch in g["choices"]]
+    assert state["d1"] == {"job_id": "job1"}
 
 
 LOGS = [
@@ -256,6 +263,39 @@ def test_submit_is_blocked_until_logs_are_chosen(tmp_path, monkeypatch, capsys):
     bugit_mcp.save_state("d1", job_id="job1", attach_chosen=False)
     assert bugit_mcp.main(["submit", "1.2.3.4", "d1", "--approved"]) == 1
     assert "attach 1.2.3.4 d1" in capsys.readouterr().err
+
+
+def test_attach_and_submit_wait_for_the_approve_form(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
+    monkeypatch.setattr(bugit_mcp, "with_client", lambda ip, fn: 0)
+    attach = ["attach", "1.2.3.4", "d1", "--none"]
+    submit = ["submit", "1.2.3.4", "d1", "--approved"]
+    bugit_mcp.save_state("d1", job_id="job1", attach_chosen=True, box="BOX 1")
+    for argv in (attach, submit):
+        assert bugit_mcp.main(argv) == 1
+        assert "ask_form.py approve --draft d1" in capsys.readouterr().err
+    bugit_mcp.save_state("d1", approve_shown="BOX 1")
+    assert bugit_mcp.main(attach) == 0
+    assert bugit_mcp.main(submit) == 0
+    # an edit draws a new box, which the user has not seen yet
+    bugit_mcp.save_state("d1", box="BOX 2")
+    assert bugit_mcp.main(submit) == 1
+
+
+def test_edit_saves_the_latest_box(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
+    bugit_mcp.save_state("d1", job_id="job1", attach_chosen=False)
+
+    class FakeClient:
+        def call(self, tool, **args):
+            return "[Summary]\nNEW TEXT"
+
+    a = argparse.Namespace(draft_id="d1", changes='{"summary": "NEW TEXT"}')
+    assert bugit_mcp.cmd_edit(FakeClient(), a) == 0
+    state = bugit_mcp.load_state()["d1"]
+    assert state["job_id"] == "job1"
+    assert "NEW TEXT" in state["box"]
+    assert state["box"] in capsys.readouterr().out
 
 
 def test_attach_lists_then_applies_selection(tmp_path, monkeypatch, capsys):

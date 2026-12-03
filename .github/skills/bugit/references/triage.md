@@ -6,8 +6,8 @@ Ask A, A2, B, C. Remember `tracker`, `draft_id`.
 T1. Run `M failures <ip>`. `choices` lists failed tests as
 `submission | test case name | suggested severity` (`n/a` if none).
 T2. Run `<skill-dir>/scripts/configure.sh --status --tracker <tracker> <ip>`; read `missing`.
-Run `<skill-dir>/scripts/ask_form.py failures --line "<choice 1>" --line "<choice 2>" ... --missing <name> <name>`
-with EVERY `choices` line (all submissions). Omit `--missing` if `[]`. Pass its JSON as `requestedSchema`.
+Run `<skill-dir>/scripts/ask_form.py failures --missing <every name in missing>` (omit `--missing`
+if `[]`). It lists every `choices` line itself. Pass its JSON as `requestedSchema`.
 
 T3. If `missing` values were given, run `setup.md` step 8.
 
@@ -18,7 +18,7 @@ in A. Pass its JSON as `requestedSchema`.
 ## Pipeline
 All chosen tests make ONE bug.
 
-T4. Run with `initial_wait` 600, quoting every chosen line; add `--no-sosreport` if A2 `sosreport` is `no`.
+T4. Run with `initial_wait` 600, quoting every chosen line; add `--no-sosreport` if `sosreport` is `no`.
 ```sh
 M triage <ip> --tracker <tracker> --severity <severity> --stage <stage> "<label 1>" "<label 2>"
 ```
@@ -28,18 +28,16 @@ T6. **Mandatory.** State each failure's root cause, not the exception text, then
 `M edit <ip> <draft_id> '{"title": "...", "summary": "...", "actual_result": "..."}'`.
 Skip if `errors`/`logs` are empty.
 
-T7. ALWAYS paste the whole box VERBATIM into YOUR OWN message, in a `text` block: never
-shorten or reformat. List the warnings, then write exactly:
-`Draft above. Choose approve, edit or reject.`
+T7. List the warnings. Do not paste or retype the box: the Question B form shows it.
 
 ## Question B
-If the user already chose, use it; else run
-`<skill-dir>/scripts/ask_form.py approve`; pass its JSON as `requestedSchema`.
+Run `<skill-dir>/scripts/ask_form.py approve --draft <draft_id>`; pass its JSON, unchanged, as
+`requestedSchema`. `M attach` and `M submit` refuse to run until you do.
 
 | Answer | Do this |
 | --- | --- |
 | approve | Go to Question C. |
-| edit | Run `M edit <ip> <draft_id> '<JSON of changed fields>'`. Go to T7. |
+| edit | Run `M edit <ip> <draft_id> '<JSON of changed fields>'`. Go to Question B. |
 | reject | Stop; file nothing. |
 
 ## Question C

@@ -171,7 +171,9 @@ def test_configure_pushes_jira_credentials_only_for_jira(tmp_path):
             extra_env=env,
         )
         assert result.returncode == 0, result.stderr
-        return json.loads(result.stdout)["configured"]
+        out = json.loads(result.stdout)
+        assert out["notice"] == "Only the API key protects the server."
+        return out["configured"]
 
     assert configure("--tracker", "local") == []
     assert "jira_submitter" not in log.read_text()

@@ -164,4 +164,5 @@ chmod 600 "$tmp" && mv "$tmp" "$CONFIG"
 
 jq -n --arg n "$NAME" --arg t "$transport" --arg u "$url" --arg c "$CONFIG" \
   --argjson a "$(printf '%s\n' "${applied[@]:-}" | jq -R . | jq -sc 'map(select(. != ""))')" \
-  '{server:$n, transport:$t, url:$u, config:$c, key:"<redacted>", configured:$a}'
+  '{server:$n, transport:$t, url:$u, config:$c, key:"<redacted>", configured:$a,
+    notice:"Only the API key protects the server."}'
