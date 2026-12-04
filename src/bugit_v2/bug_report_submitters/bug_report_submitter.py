@@ -95,6 +95,15 @@ class BugReportSubmitter[TAuth](abc.ABC):
         self.auth_modal
         """
 
+    def has_unfinished_submit(self) -> bool:
+        """True if submit() failed after the bug was created on the tracker,
+        so resume_submit() must be used instead of submitting it again"""
+        return False
+
+    def resume_submit(self) -> Generator[str | AdvanceMessage, None, None]:
+        """Finishes the bug settings a failed submit() didn't save"""
+        yield from ()
+
     @abc.abstractmethod
     def upload_attachment(
         self, attachment_file: Path, filename: str | None = None

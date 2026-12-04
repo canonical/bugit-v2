@@ -26,6 +26,25 @@ def set_checkbox_bin_path_override(path: Path | None) -> None:
     get_checkbox_info.cache_clear()
 
 
+# variables that would make the (often root) child load or run arbitrary code;
+# replayed session envs must not carry them
+_UNSAFE_ENV_PREFIXES = ("PYTHON", "PATH", "LD_", "BASH_FUNC_", "PERL5", "RUBY")
+_UNSAFE_ENV_NAMES = frozenset(
+    (
+        "BASH_ENV", "ENV", "IFS", "SHELLOPTS", "BASHOPTS", "PS4", "PROMPT_COMMAND",
+        "GCONV_PATH", "NODE_OPTIONS", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES",
+    )
+)  # fmt: skip
+
+
+def _is_safe_env(name: str) -> bool:
+    return (
+        name.isidentifier()
+        and not name.startswith(_UNSAFE_ENV_PREFIXES)
+        and name not in _UNSAFE_ENV_NAMES
+    )
+
+
 class CheckboxInfo(NamedTuple):
     type: Literal["deb", "snap"]
     version: str
@@ -51,9 +70,7 @@ async def checkbox_exec(
     logger.info(f"Checkbox args: {checkbox_args}")
     if additional_env:
         clean_additional_env = {
-            k: v
-            for k, v in additional_env.items()
-            if not k.startswith(("PYTHON", "PATH"))
+            k: v for k, v in additional_env.items() if _is_safe_env(k)
         }
         logger.info(f"Using additional env: {clean_additional_env}")
 

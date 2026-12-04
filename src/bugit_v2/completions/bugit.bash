@@ -112,6 +112,13 @@ _bugit_spec() {
         once='-c|--cid -k|--sku -p|--project -ja|--jira-assignee -la|--lp-assignee -h|--help'
         args=''
         ;;
+    'mcp')
+        subcmds=''
+        opts='--api-key --bind-address --port -h --help'
+        valopts='--api-key=text --bind-address=text --port=text'
+        once='--api-key --bind-address --port -h|--help'
+        args=''
+        ;;
     *) subcmds='' opts='' valopts='' once='' args='' ;;
     esac
 }
@@ -178,6 +185,7 @@ _bugit_complete() {
     'bugit.dump-standard-info') path='dump-standard-info' ;;
     'bugit.list-sessions') path='list-sessions' ;;
     'bugit.dut-info') path='dut-info' ;;
+    'bugit.mcp'|'bugit-mcp') path='mcp' ;;
     *) return 0 ;;
     esac
 
@@ -248,4 +256,4 @@ _bugit_complete() {
     return 0
 }
 
-complete -F _bugit_complete bugit.bugit-v2 bugit-v2 bugit.submit bugit.dump-standard-info bugit.list-sessions bugit.dut-info
+complete -F _bugit_complete bugit.bugit-v2 bugit-v2 bugit.submit bugit.dump-standard-info bugit.list-sessions bugit.dut-info bugit.mcp bugit-mcp
