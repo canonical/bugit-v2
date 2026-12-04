@@ -4,16 +4,19 @@ import re
 import secrets
 import threading
 import time
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from bugit_v2.checkbox_utils.checkbox_session import CheckboxSession
+from bugit_v2.checkbox_utils.models import SimpleCheckboxSubmission
 from bugit_v2.models.bug_report import (
     BUG_STATUSES,
     ISSUE_FILE_TIMES,
     SEVERITIES,
-    BugStatus,
+    BugReport,
     IssueFileTime,
     Severity,
 )
@@ -30,27 +33,27 @@ _UPDATABLE = (
 )  # fmt: skip
 
 
-@dataclass(slots=True, frozen=True)
-class Draft:
+# draft_bug()/update_draft() argument -> Draft (BugReport) field
+_FIELD_OF = {"tags": "additional_tags", "test_case": "job_id"}
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class Draft(BugReport):
+    """A bugit BugReport awaiting the user's approval, plus what the MCP flow
+    needs to finish it. job_id is the test case whose output goes in the report;
+    checkbox_session/checkbox_submission stay None (the output is redacted)"""
+
     draft_id: str
-    title: str
-    description: str
-    tags: list[str]
-    logs_job_id: str | None
     tracker: str
-    project: str | None
+    logs_job_id: str | None
     created_at: float
-    # the fields below mirror bugit-v2's BugReport
+    report_id: uuid.UUID = field(default_factory=uuid.uuid4)
     severity: Severity = "highest"
     issue_file_time: IssueFileTime = "immediate"
-    platform_tags: list[str] = field(default_factory=list[str])
-    impacted_features: list[str] = field(default_factory=list[str])
-    impacted_vendors: list[str] = field(default_factory=list[str])
-    assignee: str | None = None
-    status: BugStatus = "New"
-    series: str | None = None
+    checkbox_session: CheckboxSession | None = None
+    checkbox_submission: SimpleCheckboxSubmission | None = None
+    job_id: str | None = None
     submission_id: str | None = None
-    test_case: str | None = None
     # inputs the description was rendered from, so update_draft can change one section
     parts: dict[str, str] | None = None
     # files of the logs job to upload with the bug (relative names); none by default
@@ -163,6 +166,7 @@ class BugService:
         draft = self._build(
             secrets.token_urlsafe(12),
             self._now(),
+            uuid.uuid4(),
             title=title,
             description=description,
             tags=tags,
@@ -202,9 +206,9 @@ class BugService:
             unknown = set(changes) - set(_UPDATABLE)
             if unknown:
                 raise ValueError(f"Cannot update {sorted(unknown)}")
-            values = {f: getattr(old, f) for f in _UPDATABLE}
+            values = {f: getattr(old, _FIELD_OF.get(f, f)) for f in _UPDATABLE}
             values.update({k: v for k, v in changes.items() if v is not None})
-            draft = self._build(old.draft_id, old.created_at, **values)
+            draft = self._build(old.draft_id, old.created_at, old.report_id, **values)
             self._drafts[draft_id] = draft
             return draft
 
@@ -212,6 +216,7 @@ class BugService:
         self,
         draft_id: str,
         created_at: float,
+        report_id: uuid.UUID,
         *,
         title: str,
         description: str,
@@ -269,24 +274,25 @@ class BugService:
             attach_logs = _validate_attach_logs(logs_dir, attach_logs)
 
         return Draft(
+            report_id=report_id,
             draft_id=draft_id,
             title=self._redact(title),
             description=self._redact(description),
-            tags=list(tags),
+            additional_tags=list(tags),
             logs_job_id=logs_job_id,
             tracker=tracker,
-            project=project or self._default_project,
+            project=project or self._default_project or "",
             created_at=created_at,
-            severity=severity,  # pyright: ignore[reportArgumentType]
-            issue_file_time=issue_file_time,  # pyright: ignore[reportArgumentType]
+            severity=severity,
+            issue_file_time=issue_file_time,
             platform_tags=list(platform_tags),
             impacted_features=list(impacted_features),
             impacted_vendors=list(impacted_vendors),
             assignee=assignee or None,
-            status=status,  # pyright: ignore[reportArgumentType]
+            status=status,
             series=series or None,
             submission_id=submission_id,
-            test_case=test_case,
+            job_id=test_case,
             parts=dict(parts) if parts else None,
             attach_logs=list(attach_logs),
         )

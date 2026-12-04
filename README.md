@@ -126,9 +126,10 @@ section-by-section. Drafts use the same report layout as the TUI (`[Summary]`,
 assignee, LP status/series). `get_draft()` previews exactly what will be filed. Nothing is filed
 without an approved `confirm_submission()`; if the bug is created but an attachment upload fails,
 calling it again with the same draft only retries the uploads. Log the user into Launchpad/Jira via
-`check_auth_status()` / `get_login_url()`. Use `tracker="local"` to file to a directory on the
-device (`report.md`, `job_<name>.txt` for long job output and one `<collector>.tar.xz` per log
-group) without any login.
+`check_auth_status()` / `get_login_url()`. Use `tracker="local"` to file without any login: it
+writes the same `bugit-bug-report-<id>.tar.gz` as bugit's local submitter (`bug-report.json`,
+`job_<name>.txt` for long job output and one `<collector>.tar.xz` per log group) to `reports/` in
+the MCP work directory.
 
 ### Copilot CLI: `/bugit <ip>`
 

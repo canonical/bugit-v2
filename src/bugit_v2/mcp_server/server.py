@@ -301,7 +301,7 @@ def build_server(
             checkbox.get_job_output,
             logstore.redact,
             draft.submission_id,
-            draft.test_case,
+            draft.job_id,
         )
         return format_preview(draft, output)
 
@@ -614,7 +614,7 @@ def build_server(
                     "This draft was created from a full description; pass description instead"
                 )
             parts = {**old.parts, **edits}
-            changes.update(parts=parts, description=await _render(parts, old.test_case))
+            changes.update(parts=parts, description=await _render(parts, old.job_id))
         draft = await blocking(lambda: bugs.update_draft(draft_id, **changes))()
         return draft.draft_id
 
@@ -681,7 +681,11 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
         reclaim_ownership,
     )
     from bugit_v2.mcp_server.redact import Redactor
-    from bugit_v2.mcp_server.trackers import JiraTracker, LaunchpadTracker, LocalTracker
+    from bugit_v2.mcp_server.trackers import (
+        jira_tracker,
+        launchpad_tracker,
+        local_tracker,
+    )
     from bugit_v2.models.dut_info import get_saved_dut_info
     from bugit_v2.utils import is_prod
 
@@ -703,11 +707,14 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
         ),
         redact=redactor.redact,
     )
+    lp_submitter = LaunchpadSubmitter if is_prod() else MockLaunchpadSubmitter
+    jira_submitter = JiraSubmitter if is_prod() else MockJiraSubmitter
     auth = AuthService(
         lp_auth_file=LP_AUTH_FILE_PATH,
-        jira_creds_file=Path("/tmp/jira_submitter-credentials.json"),
+        # where the TUI caches them too
+        cached_jira=lambda: JiraSubmitter().get_cached_credentials(),
         lp_flow=RealLaunchpadLoginFlow(LP_APP_NAME, SERVICE_ROOT),
-        validate_lp=default_validate_lp(LP_APP_NAME, SERVICE_ROOT),
+        validate_lp=default_validate_lp(lp_submitter),
         validate_jira=default_validate_jira(JIRA_SERVER_ADDRESS),
     )
 
@@ -717,17 +724,10 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
         )
 
     trackers = {
-        "local": LocalTracker(cfg.work_dir / "reports", job_output),
-        "launchpad": LaunchpadTracker(
-            LaunchpadSubmitter if is_prod() else MockLaunchpadSubmitter,
-            cfg.default_project,
-            job_output=job_output,
-        ),
-        "jira": JiraTracker(
-            JiraSubmitter if is_prod() else MockJiraSubmitter,
-            cfg.default_project,
-            auth.jira_credentials,
-            job_output=job_output,
+        "local": local_tracker(cfg.work_dir / "reports", job_output),
+        "launchpad": launchpad_tracker(lp_submitter, cfg.default_project, job_output),
+        "jira": jira_tracker(
+            jira_submitter, cfg.default_project, auth.jira_credentials, job_output
         ),
     }
     bugs = BugService(

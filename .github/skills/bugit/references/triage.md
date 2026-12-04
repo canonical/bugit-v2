@@ -28,16 +28,17 @@ T6. **Mandatory.** State each failure's root cause, not the exception text, then
 `M edit <ip> <draft_id> '{"title": "...", "summary": "...", "actual_result": "..."}'`.
 Skip if `errors`/`logs` are empty.
 
-T7. List the warnings. Do not paste or retype the box: the Question B form shows it.
+T7. **Mandatory.** Paste the whole box from the last `M triage`/`M edit` output in a `text` block: every line,
+`╔` to `╚`, unchanged; never "see above". Then list the warnings.
 
 ## Question B
-Run `<skill-dir>/scripts/ask_form.py approve --draft <draft_id>`; pass its JSON, unchanged, as
+After T7, run `<skill-dir>/scripts/ask_form.py approve --draft <draft_id>`; pass its JSON, unchanged, as
 `requestedSchema`. `M attach` and `M submit` refuse to run until you do.
 
 | Answer | Do this |
 | --- | --- |
 | approve | Go to Question C. |
-| edit | Run `M edit <ip> <draft_id> '<JSON of changed fields>'`. Go to Question B. |
+| edit | Run `M edit <ip> <draft_id> '<JSON of changed fields>'`. Go to T7. |
 | reject | Stop; file nothing. |
 
 ## Question C

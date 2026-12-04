@@ -13,7 +13,7 @@ Usage:
   ask_form.py failures [--line "sub | test | high"]... [--missing project cid]
                        (no --line: every choice the last `bugit_mcp.py failures` printed)
   ask_form.py severity [--from "sub | test | high"]... [--suggest high]  (severity, stage, sosreport)
-  ask_form.py approve [--draft <draft_id>]  (shows the draft's latest box in the form and
+  ask_form.py approve [--draft <draft_id>]  (paste the draft's latest box in chat first;
                                            unlocks `bugit_mcp.py attach`/`submit`)
   ask_form.py attach [--group collector]...
   ask_form.py --check '<the schema you drafted>'
@@ -248,16 +248,12 @@ def mark_shown(draft_id: str, box: str) -> None:
     path.write_text(json.dumps(state))
 
 
-def form_approve(box: str | None = None) -> dict[str, Any]:
-    decision = choice("decision", "Decision", DECISIONS, "approve")
-    where = "above"
-    if box:
-        decision["description"] = f"{box}\n\nPick one."
-        where = "in the Decision field"
+def form_approve() -> dict[str, Any]:
+    # The box is pasted in chat, not here: small models swap a long field for a placeholder
     return form(
-        f"Review the draft {where}. Choose approve, edit or reject.",
+        "Review the draft box above. Choose approve, edit or reject.",
         {
-            "decision": decision,
+            "decision": choice("decision", "Decision", DECISIONS, "approve"),
             "changes": {
                 "type": "string",
                 "title": "What should change?",
@@ -369,7 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p = sub.add_parser("approve", help="approve/edit/reject form")
-    p.add_argument("--draft", help="draft id; its latest box is shown in the form")
+    p.add_argument("--draft", help="draft id; marks its latest box as shown")
 
     p = sub.add_parser("attach", help="multi-select of log groups")
     p.add_argument("--group", action="append", default=[], help="a log group name")
@@ -396,10 +392,9 @@ def main(argv: list[str]) -> int:
             suggest = args.suggest or highest_severity(args.lines)
             schema = form_severity(suggest)["requestedSchema"]
         elif args.form == "approve":
-            box = saved_box(args.draft) if args.draft else None
-            schema = form_approve(box)["requestedSchema"]
+            schema = form_approve()["requestedSchema"]
             if args.draft:
-                mark_shown(args.draft, box)
+                mark_shown(args.draft, saved_box(args.draft))
         elif args.form == "attach":
             schema = form_attach(args.group)["requestedSchema"]
         else:

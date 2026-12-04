@@ -105,11 +105,11 @@ def test_approve_form_offers_the_three_decisions(capsys):
     assert "changes" in properties
 
 
-def test_approve_form_shows_the_saved_box(tmp_path, monkeypatch, capsys):
+def test_approve_form_marks_the_saved_box_shown(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
     (tmp_path / "bugit-drafts.json").write_text(json.dumps({"d1": {"box": "BOX"}}))
-    properties = run(["approve", "--draft", "d1"], capsys)["properties"]
-    assert properties["decision"]["description"].startswith("BOX\n")
+    schema = run(["approve", "--draft", "d1"], capsys)
+    assert "BOX" not in json.dumps(schema)
     drafts = json.loads((tmp_path / "bugit-drafts.json").read_text())
     assert drafts["d1"] == {"box": "BOX", "approve_shown": "BOX"}
     assert ask_form.main(["approve", "--draft", "nope"]) == 1

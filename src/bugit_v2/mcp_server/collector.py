@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from bugit_v2.mcp_server.jobs import CollectContext, Collector, Progress
+from bugit_v2.mcp_server.submitters import write_job_outputs
 from bugit_v2.utils.async_subprocess import asp_check_call
 from bugit_v2.utils.constants import NSENTER_PREFIX
 
@@ -146,9 +147,9 @@ def make_collector(
         )
         if ctx.submission_id and ctx.context_test_case:
             out = checkbox.get_job_output(ctx.submission_id, ctx.context_test_case)
-            for key, value in (out or {}).items():
-                if value and value.strip():
-                    (target / f"job_{key}.txt").write_text(value)
+            await write_job_outputs(
+                target, ctx.context_test_case, out or {}, long_only=False
+            )
 
         errors: list[str] = []
         succeeded = 0

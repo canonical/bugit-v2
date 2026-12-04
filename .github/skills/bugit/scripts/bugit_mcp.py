@@ -14,8 +14,8 @@ Usage:
   bugit_mcp.py call <ip> <tool> [JSON arguments]
 
 <test> is a label printed by `failures` or a bare test_id.
-`attach` and `submit` refuse to run until `ask_form.py approve --draft <draft_id>` has shown
-the latest draft box (any `edit` draws a new box, so show the form again).
+`attach` and `submit` refuse to run until `ask_form.py approve --draft <draft_id>` has run for
+the latest draft box (any `edit` draws a new box: paste it and show the form again).
 Needs only python3 >= 3.10 (standard library); speaks MCP over SSE or streamable HTTP.
 Exit codes: 0 ok, 1 usage or config error, 2 tool error, 3 server too old, 4 not logged in.
 """

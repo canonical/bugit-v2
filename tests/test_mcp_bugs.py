@@ -53,7 +53,9 @@ def test_draft_does_not_submit(parts):
     d = svc.get_draft(draft_id)
     assert d.description == "Body by <USER>"
     assert (
-        d.tags == ["wifi"] and d.project == "oem-priority" and d.tracker == "launchpad"
+        d.additional_tags == ["wifi"]
+        and d.project == "oem-priority"
+        and d.tracker == "launchpad"
     )
 
 
@@ -156,7 +158,7 @@ def test_draft_carries_bugit_fields_and_redacts_free_text(parts):
     )
     assert d.platform_tags == ["numbat-hello"] and d.impacted_vendors == ["intel"]
     assert d.assignee == "alice"  # identity, not free text: must stay exact
-    assert (d.submission_id, d.test_case) == ("session:s", "a::b")
+    assert (d.submission_id, d.job_id) == ("session:s", "a::b")
 
 
 @pytest.mark.parametrize(

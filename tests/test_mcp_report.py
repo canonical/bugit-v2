@@ -47,7 +47,7 @@ def make_draft(**kw) -> Draft:
         draft_id="d",
         title="T",
         description="[Summary]\nbody\n",
-        tags=["a"],
+        additional_tags=["a"],
         logs_job_id=None,
         tracker="launchpad",
         project="somerville",
@@ -122,3 +122,15 @@ def test_preview_without_job_output_has_no_block():
 def test_preview_marks_long_job_output_as_attached():
     out = format_preview(make_draft(), {"stdout": "x" * 10000})
     assert "job_stdout.txt" in out and "xxxx" not in out
+
+
+def test_section_names_stay_in_sync_with_the_tui_template():
+    import re
+    from pathlib import Path
+
+    import bugit_v2.screens.bug_report_screen as screen
+
+    src = Path(screen.__file__).read_text()
+    block = re.search(r"self\.initial_report = \{(.*?)\}", src, re.S)
+    assert block is not None
+    assert tuple(re.findall(r'"([^"]+)":', block.group(1))) == SECTION_NAMES

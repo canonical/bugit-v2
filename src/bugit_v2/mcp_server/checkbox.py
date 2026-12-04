@@ -4,7 +4,6 @@ import asyncio
 import datetime as dt
 import gzip
 import logging
-import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -14,6 +13,7 @@ import ijson
 from bugit_v2.checkbox_utils.checkbox_session import SESSION_ROOT_DIR, CheckboxSession
 from bugit_v2.checkbox_utils.get_cert_status import get_certification_status
 from bugit_v2.checkbox_utils.submission_extractor import read_simple_submission
+from bugit_v2.mcp_server.submitters import collector_input
 from bugit_v2.models.bug_report import BugReport
 
 logger = logging.getLogger(__name__)
@@ -193,18 +193,9 @@ class CheckboxService:
     def collector_input(self, submission_id: str) -> BugReport:
         """A throwaway BugReport so bugit's log collectors can read the session"""
         kind, path = self._resolve(submission_id)
-        return BugReport(
-            report_id=uuid.uuid4(),
-            title="",
-            description="",
-            project="",
-            severity="medium",
-            issue_file_time="later",
-            checkbox_session=CheckboxSession(path) if kind == "session" else None,
-            checkbox_submission=(
-                read_simple_submission(path) if kind == "submission" else None
-            ),
-            job_id=None,
+        return collector_input(
+            CheckboxSession(path) if kind == "session" else None,
+            read_simple_submission(path) if kind == "submission" else None,
         )
 
     def get_job_output(self, submission_id: str, test_id: str) -> dict[str, str] | None:

@@ -1,12 +1,13 @@
 """Authentication state of the issue trackers, plus a headless Launchpad login"""
 
-import json
 import logging
 import os
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
+
+from bugit_v2.bug_report_submitters.jira_submitter import JiraBasicAuth
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,11 @@ class LaunchpadLoginFlow(Protocol):
 
 
 class RealLaunchpadLoginFlow:
-    """Browser-based Launchpad OAuth without needing a TTY or a TUI"""
+    """Browser-based Launchpad OAuth without needing a TTY or a TUI.
+
+    Not bugit's GraphicalAuthorizeRequestTokenWithURL: that engine blocks
+    until the user approves and reports through a TUI modal, while an MCP
+    tool must return the URL at once and check for approval later"""
 
     def __init__(self, app_name: str, service_root: str) -> None:
         self._app_name = app_name
@@ -58,14 +63,18 @@ class RealLaunchpadLoginFlow:
             return True
 
 
-def default_validate_lp(app_name: str, service_root: str) -> Callable[[Path], None]:
-    def validate(auth_file: Path) -> None:
-        from launchpadlib.launchpad import Launchpad
+class _LaunchpadLogin(Protocol):
+    def _login(self) -> object: ...
 
-        lp = Launchpad.login_with(
-            app_name, service_root, credentials_file=str(auth_file)
-        )
-        _ = lp.me  # raises if the token is revoked/expired
+
+def default_validate_lp(
+    submitter_factory: Callable[[], _LaunchpadLogin],
+) -> Callable[[Path], None]:
+    """Logs in exactly like bugit's Launchpad submitter (which reads
+    LP_AUTH_FILE_PATH and deletes it when it expired)"""
+
+    def validate(_auth_file: Path) -> None:
+        submitter_factory()._login()  # pyright: ignore[reportPrivateUsage]
 
     return validate
 
@@ -84,31 +93,29 @@ class AuthService:
         self,
         *,
         lp_auth_file: Path,
-        jira_creds_file: Path,
+        cached_jira: Callable[[], JiraBasicAuth | None],
         env: Mapping[str, str] = os.environ,
         lp_flow: LaunchpadLoginFlow,
         validate_lp: Callable[[Path], None],
         validate_jira: Callable[[str, str], None],
     ) -> None:
         self._lp_file = lp_auth_file
-        self._jira_file = jira_creds_file
+        self._cached_jira = cached_jira
         self._env = env
         self._flow = lp_flow
         self._validate_lp = validate_lp
         self._validate_jira = validate_jira
         self._lp_pending = False
 
-    def jira_credentials(self) -> tuple[str, str] | None:
+    def jira_credentials(self) -> JiraBasicAuth | None:
+        """BUGIT_JIRA_EMAIL/BUGIT_JIRA_TOKEN, else the credentials bugit's Jira
+        submitter cached"""
         email, token = self._env.get("BUGIT_JIRA_EMAIL"), self._env.get(
             "BUGIT_JIRA_TOKEN"
         )
         if email and token:
-            return email, token
-        try:
-            data = json.loads(self._jira_file.read_text())
-            return str(data["email"]), str(data["token"])
-        except (OSError, ValueError, KeyError):
-            return None
+            return JiraBasicAuth(email, token)
+        return self._cached_jira()
 
     def check_auth_status(self, service: str) -> dict[str, Any]:
         if service == "launchpad":
@@ -154,7 +161,7 @@ class AuthService:
                 False,
                 "No Jira credentials. Call get_login_url('jira') for how to set them up.",
             )
-        email, token = creds
+        email, token = creds.email, creds.token
         try:
             self._validate_jira(email, token)
         except Exception as e:

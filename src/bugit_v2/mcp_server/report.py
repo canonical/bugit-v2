@@ -8,13 +8,15 @@ from bugit_v2.mcp_server.collector import (
     is_sosreport_archive,
     is_unpacked_sosreport,
 )
+from bugit_v2.mcp_server.submitters import SEVERITY_NAMES
 from bugit_v2.models.bug_report import pretty_issue_file_times, pretty_severities
 from bugit_v2.utils.constants import MAX_JOB_OUTPUT_LEN
 
 if TYPE_CHECKING:
     from bugit_v2.mcp_server.bugs import Draft
 
-# same keys and order as BugReportScreen.initial_report
+# same keys and order as BugReportScreen.initial_report (which lives in the
+# TUI screen and can't be imported without it); a test keeps the two in sync
 SECTION_NAMES: Final = (
     "Summary",
     "Steps to Reproduce",
@@ -27,12 +29,13 @@ SECTION_NAMES: Final = (
 
 MAX_PREVIEW_OUTPUT = 2000
 
-# what "highest" is called on each tracker, same as the TUI's report editor
+# what "highest" is called on each tracker, as bugit's submitters name it
 HIGHEST_BY_TRACKER: Final = {
-    "jira": "Highest",
-    "launchpad": "Critical",
-    "local": "Highest / Critical",
+    tracker: names["highest"] for tracker, names in SEVERITY_NAMES.items()
 }
+HIGHEST_BY_TRACKER["local"] = (
+    f"{HIGHEST_BY_TRACKER['jira']} / {HIGHEST_BY_TRACKER['launchpad']}"
+)
 
 
 def severity_label(tracker: str, severity: str) -> str:
@@ -137,15 +140,6 @@ def body_with_job_output(
     return f"{description}\n\n[Job Output]\n\n{_job_output_block(tracker, job_output)}"
 
 
-def long_job_outputs(job_output: JobOutput | None) -> dict[str, str]:
-    """job_<name>.txt attachment -> content, for each output too long for the description"""
-    return {
-        f"job_{k}.txt": str(v)
-        for k, v in (job_output or {}).items()
-        if len(str(v)) >= MAX_JOB_OUTPUT_LEN
-    }
-
-
 def stage_block(draft: "Draft") -> str:
     return f"[Stage]\n{pretty_issue_file_times[draft.issue_file_time]}"
 
@@ -164,7 +158,7 @@ def format_preview(
         f"Severity: {severity_label(draft.tracker, draft.severity)}",
         f"Stage: {pretty_issue_file_times[draft.issue_file_time]}",
         f"Platform tags: {csv(draft.platform_tags)}",
-        f"Additional tags: {csv(draft.tags)}",
+        f"Additional tags: {csv(draft.additional_tags)}",
         f"Assignee: {draft.assignee or ''}",
         f"Impacted features: {csv(draft.impacted_features)}",
         f"Impacted vendors: {csv(draft.impacted_vendors)}",

@@ -98,7 +98,7 @@ def env(tmp_path: Path):
     )
     auth = AuthService(
         lp_auth_file=tmp_path / "lp",
-        jira_creds_file=tmp_path / "jira",
+        cached_jira=lambda: None,
         env={},
         lp_flow=FakeFlow(),
         validate_lp=lambda p: None,
@@ -342,7 +342,7 @@ async def test_draft_from_sections_follows_bugit_layout(env):
         "[Additional Information]\nCID: 202401-12345\nSKU: SKU9\nImage: img\nGPU: <USER>-gpu"
     )
     assert (d.severity, d.issue_file_time) == ("highest", "immediate")
-    assert (d.submission_id, d.test_case) == ("session:s1", "wifi/connect")
+    assert (d.submission_id, d.job_id) == ("session:s1", "wifi/connect")
     assert d.platform_tags == ["numbat"] and d.project == "somerville"
 
 

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from bugit_v2.bug_report_submitters.jira_submitter import JiraBasicAuth
 from bugit_v2.mcp_server.authstate import AuthService
 
 
@@ -26,11 +27,26 @@ def paths(tmp_path: Path):
     return tmp_path / "lp.txt", tmp_path / "jira.json"
 
 
-def make(paths, *, env=None, flow=None, validate_lp=lambda p: None, validate_jira=lambda e, t: None):
+def _cached(path: Path) -> JiraBasicAuth | None:
+    """Like JiraSubmitter.get_cached_credentials, from a test file"""
+    try:
+        return JiraBasicAuth(**json.loads(path.read_text()))
+    except OSError:
+        return None
+
+
+def make(
+    paths,
+    *,
+    env=None,
+    flow=None,
+    validate_lp=lambda p: None,
+    validate_jira=lambda e, t: None,
+):
     lp, jira = paths
     return AuthService(
         lp_auth_file=lp,
-        jira_creds_file=jira,
+        cached_jira=lambda: _cached(jira),
         env=env or {},
         lp_flow=flow or FakeLpFlow(),
         validate_lp=validate_lp,
