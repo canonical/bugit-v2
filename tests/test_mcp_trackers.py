@@ -1,10 +1,13 @@
 import dataclasses
 import json
 import tarfile
+from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from bugit_v2.bug_report_submitters.bug_report_submitter import BugReportSubmitter
 from bugit_v2.bug_report_submitters.jira_submitter import JiraBasicAuth
 from bugit_v2.mcp_server.bugs import Draft
 from bugit_v2.mcp_server.trackers import jira_tracker, launchpad_tracker, local_tracker
@@ -23,7 +26,7 @@ def make_draft(
     )  # fmt: skip
 
 
-class FakeSubmitter:
+class FakeSubmitter(BugReportSubmitter[JiraBasicAuth]):
     def __init__(self) -> None:
         self.report: BugReport | None = None
         self.uploads: list[tuple[str, list[str]]] = []
@@ -31,16 +34,24 @@ class FakeSubmitter:
         self.auth: JiraBasicAuth | None = None
         self.raw_uploads: list[tuple[str | None, str]] = []
 
-    def submit(self, report):
-        self.report = report
+    def submit(self, bug_report: BugReport) -> Generator[str, None, None]:
+        self.report = bug_report
         yield "step"
 
-    def upload_attachment(self, path: Path, filename: str | None = None):
-        with tarfile.open(path) as t:
-            self.uploads.append((filename or path.name, t.getnames()))
+    def upload_attachment(
+        self, attachment_file: Path, filename: str | None = None
+    ) -> None:
+        with tarfile.open(attachment_file) as t:
+            self.uploads.append((filename or attachment_file.name, t.getnames()))
 
-    def finalize(self):
+    def finalize(self) -> None:
         self.finalized = True
+
+    def bug_exists(self, bug_id: str) -> bool:
+        return False
+
+    def get_cached_credentials(self) -> JiraBasicAuth | None:
+        return None
 
     @property
     def bug_url(self) -> str:
@@ -61,16 +72,18 @@ def _cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
 
-def _archive(res: dict) -> dict[str, bytes]:
+def _archive(res: dict[str, Any]) -> dict[str, bytes]:
     """member name -> content of a local tracker's report archive"""
     path = Path(res["path"])
     assert res["url"] == path.as_uri() and path.parent.name == "reports"
     with tarfile.open(path) as tar:
-        return {
-            m.name.removeprefix("./"): tar.extractfile(m).read()  # type: ignore[union-attr]
-            for m in tar.getmembers()
-            if m.isfile()
-        }
+        files = {}
+        for m in tar.getmembers():
+            if m.isfile():
+                member = tar.extractfile(m)
+                assert member is not None
+                files[m.name.removeprefix("./")] = member.read()
+        return files
 
 
 def _tar_names(data: bytes) -> list[str]:
@@ -229,8 +242,10 @@ def test_sosreport_tarball_is_uploaded_as_is_without_size_limit(
 def test_long_job_output_is_attached_as_a_file():
     sub = FakeSubmitter()
     sub.raw_uploads = []
-    sub.upload_attachment = lambda path, filename=None: sub.raw_uploads.append(
-        (filename, Path(path).read_text())
+    sub.upload_attachment = (
+        lambda attachment_file, filename=None: sub.raw_uploads.append(
+            (filename, Path(attachment_file).read_text())
+        )
     )
     t = jira_tracker(
         lambda: sub,
@@ -250,7 +265,7 @@ def test_launchpad_long_output_uses_the_previewed_placeholder():
 
     out = {"stdout": "x" * 5000}
     sub = FakeSubmitter()
-    sub.upload_attachment = lambda path, filename=None: None
+    sub.upload_attachment = lambda attachment_file, filename=None: None
     d = _with_job(make_draft(logs=None), "launchpad")
     launchpad_tracker(lambda: sub, job_output=lambda *_: out).submit(d, None)
     assert sub.report is not None
@@ -278,15 +293,17 @@ class FlakyUploads(FakeSubmitter):
         self.created = 0
         self.fail_next_upload = True
 
-    def submit(self, report):
+    def submit(self, bug_report: BugReport) -> Generator[str, None, None]:
         self.created += 1
-        yield from super().submit(report)
+        yield from super().submit(bug_report)
 
-    def upload_attachment(self, path: Path, filename: str | None = None):
+    def upload_attachment(
+        self, attachment_file: Path, filename: str | None = None
+    ) -> None:
         if self.fail_next_upload:
             self.fail_next_upload = False
             raise ConnectionError("upload failed")
-        super().upload_attachment(path, filename)
+        super().upload_attachment(attachment_file, filename)
 
 
 def test_failed_upload_resumes_without_creating_another_issue(logs_dir: Path):
