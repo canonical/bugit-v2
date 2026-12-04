@@ -1,6 +1,7 @@
 """Server setup for `bugit-mcp` (src/bugit_v2/apps/mcp_server.py)"""
 
 import asyncio
+import ipaddress
 import os
 from collections.abc import Mapping
 
@@ -37,16 +38,39 @@ def socket_activation_fd(env: Mapping[str, str], pid: int | None = None) -> int 
     return SD_LISTEN_FDS_START
 
 
+def _normalize_ip(address: str | None) -> str | None:
+    """Canonical spelling of an IP (IPv4-mapped IPv6 unwrapped); other strings as-is"""
+    if address is None:
+        return None
+    try:
+        ip = ipaddress.ip_address(address.strip("[]").split("%", 1)[0])
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return str(ip)
+
+
+def _is_wildcard(address: str) -> bool:
+    if address == "":
+        return True
+    try:
+        return ipaddress.ip_address(address.strip("[]")).is_unspecified
+    except ValueError:
+        return False
+
+
 def restrict_local_address(app: ASGIApp, bind_address: str) -> ASGIApp:
     """The snapd socket listens on all interfaces; enforce `mcp.bind-address`
     by refusing connections that arrived on any other local address."""
-    wildcard = bind_address in ("0.0.0.0", "::", "")
+    wildcard = _is_wildcard(bind_address)
+    allowed = _normalize_ip(bind_address)
 
     async def middleware(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and not wildcard:
             server = scope.get("server")
-            local = server[0] if server else None
-            if local not in (bind_address, f"::ffff:{bind_address}"):
+            local = _normalize_ip(server[0]) if server else None
+            if local != allowed:
                 await send({"type": "http.response.start", "status": 403, "headers": []})
                 await send({"type": "http.response.body", "body": b"Forbidden"})
                 return

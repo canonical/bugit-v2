@@ -2,6 +2,7 @@
 
 import gzip
 import logging
+import shutil
 import tarfile
 from pathlib import Path
 from typing import TypedDict
@@ -15,6 +16,12 @@ MAX_TAIL_LINES = 1000
 DEFAULT_MAX_MATCHES = 200
 _MAX_TAIL_BYTES = 8 * 1024 * 1024
 _MAX_GUNZIP_BYTES = 1024 * 1024 * 1024
+# per tarball: a small archive can expand to fill the DUT's disk
+_MAX_UNTAR_BYTES = _MAX_GUNZIP_BYTES
+_MAX_UNTAR_MEMBERS = 200_000
+# grep reads lines in pieces of at most this, and keeps at most this of each match
+_MAX_GREP_LINE_CHARS = 64 * 1024
+_MAX_MATCH_CHARS = 2000
 _TAR_SUFFIXES = (".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")
 
 
@@ -31,6 +38,35 @@ def _inside(root: Path, p: Path) -> bool:
     return True
 
 
+class _TooLarge(Exception):
+    pass
+
+
+def _untar(path: Path, dest: Path) -> None:
+    """Extracts member by member within a byte/member budget; on overflow the
+    partial extraction is removed"""
+    existed = dest.exists()
+    dest.mkdir(exist_ok=True)
+    total = count = 0
+    try:
+        with tarfile.open(path) as tar:
+            for member in tar:
+                count += 1
+                total += max(member.size, 0)
+                if count > _MAX_UNTAR_MEMBERS or total > _MAX_UNTAR_BYTES:
+                    raise _TooLarge
+                tar.extract(member, dest, filter="data")
+    except _TooLarge:
+        logger.warning(
+            "Not expanding %s: over %d bytes or %d files",
+            path,
+            _MAX_UNTAR_BYTES,
+            _MAX_UNTAR_MEMBERS,
+        )
+        if not existed:
+            shutil.rmtree(dest, ignore_errors=True)
+
+
 def expand_archives(job_dir: Path) -> None:
     """Unpack tarballs and single .gz files next to themselves.
 
@@ -43,10 +79,7 @@ def expand_archives(job_dir: Path) -> None:
         try:
             suffix = next((s for s in _TAR_SUFFIXES if name.endswith(s)), None)
             if suffix:
-                dest = path.with_name(name[: -len(suffix)])
-                dest.mkdir(exist_ok=True)
-                with tarfile.open(path) as tar:
-                    tar.extractall(dest, filter="data")
+                _untar(path, path.with_name(name[: -len(suffix)]))
             elif name.endswith(".gz"):
                 with (
                     gzip.open(path, "rb") as src,
@@ -98,13 +131,20 @@ class LogStore:
         needle = keyword.lower()
         out: list[str] = []
         truncated = False
+        n = 1
         with open(path, errors="replace") as f:
-            for n, line in enumerate(f, 1):
-                if needle in line.lower():
+            # bounded pieces: a newline-free dump is never read whole
+            while piece := f.readline(_MAX_GREP_LINE_CHARS):
+                if needle in piece.lower():
                     if len(out) >= max_matches:
                         truncated = True
                         break
-                    out.append(f"{n}: {line.rstrip()}")
+                    text = piece.rstrip()
+                    if len(text) > _MAX_MATCH_CHARS:
+                        text = text[:_MAX_MATCH_CHARS] + " [line truncated]"
+                    out.append(f"{n}: {text}")
+                if piece.endswith("\n"):
+                    n += 1
         if not out:
             return "No matches."
         text = self._redactor.redact("\n".join(out))

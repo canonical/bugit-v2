@@ -43,6 +43,14 @@
 - `bugit` skill: the draft is visible before approval again: the model pastes the whole box in chat (triage T7, and again after every edit) instead of relying on the approve form, where small models (e.g. Claude Haiku 5.5) replaced it with a placeholder
 - MCP: draft ids never start with `-`, which made `bugit_mcp.py edit/attach/submit` and `ask_form.py approve --draft` read the id as an option (about 1 draft in 64)
 - `bugit` skill: `bugit_mcp.py triage --no-sosreport` no longer warns that sosreport can take ~10 minutes
+- MCP: a job's collected logs are no longer evicted while a draft still uses them; a new collection is refused when every kept collection is in use
+- MCP: the job output filed with a bug is the redacted snapshot taken with the draft (what the user approved), not a later re-read of the session
+- MCP/Launchpad: if saving a new bug's settings (assignee, series, status, importance) fails, `confirm_submission` retry finishes that bug instead of filing a duplicate
+- MCP: files over 50 MB (except the sosreport tarball) are rejected when chosen instead of silently dropped at submit; `bugit_mcp.py attach` leaves them out and names them
+- MCP: unpacking a log tarball stops at 1 GiB / 200k members, and `grep_log` bounds the length of each read line and match
+- `bugit-mcp`: `--port` must be 1-65535; the local-address check also matches IPv4-mapped/zone-scoped IPv6 and any unspecified address
+- dut-info fallback reads only the `current` snap revision; Checkbox env replay also drops loader/shell hook variables (`LD_*`, `BASH_ENV`, `BASH_FUNC_*`, `IFS`...); an `io_log` path outside the session dir is ignored
+- `bugit` skill: `bugit_mcp.py edit <ip> <draft_id> -` reads the JSON from stdin; `triage.md` passes it with a quoted heredoc, so an apostrophe in the text no longer breaks the shell command
 
 
 # 0.2.8

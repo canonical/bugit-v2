@@ -1,7 +1,6 @@
 """Launchpad / Jira / local trackers built on top of the existing bugit submitters"""
 
 import dataclasses
-import logging
 import shutil
 import tarfile
 import tempfile
@@ -16,14 +15,11 @@ from bugit_v2.mcp_server.collector import (
     collector_for_file,
     is_sosreport_archive,
     is_unpacked_sosreport,
+    too_large_to_attach,
 )
 from bugit_v2.mcp_server.report import body_with_job_output
 from bugit_v2.mcp_server.submitters import ReportsDirSubmitter, write_long_job_outputs
 from bugit_v2.models.bug_report import BugReport
-
-logger = logging.getLogger(__name__)
-
-MAX_ATTACHED_FILE_BYTES = 50 * 10**6
 
 
 def _pack_logs(
@@ -36,7 +32,7 @@ def _pack_logs(
     """
     groups: dict[str, list[tuple[Path, str]]] = {}
     raw: list[Path] = []
-    skipped: list[str] = []
+    too_large: list[str] = []
     for p in sorted(logs_dir.rglob("*")):
         if not p.is_file() or p.is_symlink():
             continue
@@ -48,10 +44,13 @@ def _pack_logs(
         if is_sosreport_archive(rel):
             raw.append(p)
             continue
-        if p.stat().st_size > MAX_ATTACHED_FILE_BYTES:
-            skipped.append(rel)
+        if too_large_to_attach(rel, p.stat().st_size):
+            too_large.append(rel)
             continue
         groups.setdefault(collector_for_file(rel), []).append((p, rel))
+    if too_large:
+        # the draft rejects them; a file can still grow before submission
+        raise ValueError(f"Cannot attach {too_large}: over the size limit")
     archives: list[Path] = []
     for group, files in groups.items():
         archive = out_dir / f"{group}.tar.xz"
@@ -59,21 +58,7 @@ def _pack_logs(
             for p, rel in files:
                 tar.add(p, arcname=rel, recursive=False)
         archives.append(archive)
-    if skipped:
-        logger.warning("Not attaching oversized files: %s", skipped)
     return archives + raw
-
-
-type JobOutputFor = Callable[[str, str], Mapping[str, str] | None]
-
-
-def _job_output(
-    draft: Draft, job_output: JobOutputFor | None
-) -> Mapping[str, str] | None:
-    """The redacted output the user approved in the preview (never the raw session)"""
-    if job_output is None or not (draft.submission_id and draft.job_id):
-        return None
-    return job_output(draft.submission_id, draft.job_id)
 
 
 def _report(
@@ -122,7 +107,7 @@ class _SubmitterUploads:
         staging: Path,
     ) -> None:
         self._submitter = submitter
-        self._result = result
+        self.result = result
         self._files = files
         self._staging = staging
         self._finalized = False
@@ -130,6 +115,9 @@ class _SubmitterUploads:
 
     def run(self) -> dict[str, Any]:
         try:
+            if self._submitter.has_unfinished_submit():
+                for _ in self._submitter.resume_submit():
+                    pass
             while self._files:
                 f = self._files[0]
                 self._submitter.upload_attachment(f, f.name)
@@ -138,9 +126,9 @@ class _SubmitterUploads:
                 self._submitter.finalize()
                 self._finalized = True
         except Exception as e:
-            raise PartialSubmission(self._result, self, e) from e
+            raise PartialSubmission(self.result, self, e) from e
         self.discard()
-        return self._result
+        return self.result
 
     def discard(self) -> None:
         shutil.rmtree(self._staging, ignore_errors=True)
@@ -159,17 +147,16 @@ class SubmitterTracker:
         result: Result,
         *,
         default_project: str | None = None,
-        job_output: JobOutputFor | None = None,
         prepare: Callable[[BugReportSubmitter[Any]], None] = lambda _: None,
     ) -> None:
         self._submitter_factory = submitter_factory
         self._result = result
         self._default_project = default_project
-        self._job_output = job_output
         self._prepare = prepare
 
     def submit(self, draft: Draft, logs_dir: Path | None) -> dict[str, Any]:
-        output = _job_output(draft, self._job_output)
+        # the redacted snapshot the user approved in the preview, never the live session
+        output = draft.job_output
         report = _report(draft, draft.project or self._default_project, output)
         submitter = self._submitter_factory()
         self._prepare(submitter)
@@ -178,8 +165,21 @@ class SubmitterTracker:
             files = _stage_attachments(
                 report.job_id, output, logs_dir, draft.attach_logs or None, staging
             )
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        try:
             for _ in submitter.submit(report):
                 pass
+        except Exception as e:
+            if not submitter.has_unfinished_submit():
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            # the issue exists: a retry must finish it, not create a duplicate
+            uploads = _SubmitterUploads(
+                submitter, self._result(report, submitter.bug_url), files, staging
+            )
+            raise PartialSubmission(uploads.result, uploads, e) from e
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
@@ -194,13 +194,11 @@ def _last_segment(url: str) -> str:
 def launchpad_tracker(
     submitter_factory: Callable[[], BugReportSubmitter[Any]],
     default_project: str | None = None,
-    job_output: JobOutputFor | None = None,
 ) -> SubmitterTracker:
     return SubmitterTracker(
         submitter_factory,
         lambda _, url: {"url": url, "id": _last_segment(url), "tracker": "launchpad"},
         default_project=default_project,
-        job_output=job_output,
     )
 
 
@@ -208,7 +206,6 @@ def jira_tracker(
     submitter_factory: Callable[[], BugReportSubmitter[Any]],
     default_project: str | None = None,
     credentials: Callable[[], JiraBasicAuth | None] = lambda: None,
-    job_output: JobOutputFor | None = None,
 ) -> SubmitterTracker:
     def prepare(submitter: BugReportSubmitter[Any]) -> None:
         creds = credentials()
@@ -222,14 +219,11 @@ def jira_tracker(
         submitter_factory,
         lambda _, url: {"url": url, "id": _last_segment(url), "tracker": "jira"},
         default_project=default_project,
-        job_output=job_output,
         prepare=prepare,
     )
 
 
-def local_tracker(
-    reports_dir: Path, job_output: JobOutputFor | None = None
-) -> SubmitterTracker:
+def local_tracker(reports_dir: Path) -> SubmitterTracker:
     """Files reports as bugit-bug-report-<id>.tar.gz archives (bug-report.json plus
     the attachments, as bugit's local file submitter) in reports_dir; needs no account"""
     return SubmitterTracker(
@@ -242,5 +236,4 @@ def local_tracker(
         },
         # bug-report.json needs a project, the local tracker does not
         default_project="local",
-        job_output=job_output,
     )

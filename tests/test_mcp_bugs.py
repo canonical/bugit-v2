@@ -54,6 +54,44 @@ def test_draft_id_never_starts_with_a_dash(parts, monkeypatch):
     assert svc.draft_bug("Title", "Body", [], None) == "QGsic_RrO_vrsVe-"
 
 
+def test_filed_job_output_is_the_snapshot_taken_with_the_draft(tmp_path: Path):
+    live = {"stdout": "first run"}
+    lp = FakeTracker()
+    svc = BugService(
+        {"launchpad": lp},
+        job_dir=lambda _: tmp_path,
+        job_output=lambda sid, tc: dict(live) if (sid, tc) == ("s", "t") else None,
+    )
+    d = svc.draft_bug("T", "D", [], None, submission_id="s", test_case="t")
+    approved = svc.get_draft(d)
+    live["stdout"] = "retry overwrote the io-log"
+    svc.confirm_submission(d, approved)
+    assert lp.submitted[-1][0].job_output == {"stdout": "first run"}
+
+
+def test_referenced_jobs_are_those_of_live_drafts(parts):
+    svc, _, _, _, clock = parts
+    svc.draft_bug("T", "D", [], "job1")
+    svc.draft_bug("T", "D", [], None)
+    assert svc.referenced_jobs() == {"job1"}
+    clock["t"] += 61
+    assert svc.referenced_jobs() == set()
+
+
+def test_draft_rejects_oversized_attachments(parts, monkeypatch):
+    from bugit_v2.mcp_server import collector
+
+    svc, _, _, logs, _ = parts
+    monkeypatch.setattr(collector, "MAX_ATTACHED_FILE_BYTES", 4)
+    (logs / "big.log").write_text("12345")
+    (logs / "sosreport-h.tar.xz").write_text("12345")
+    with pytest.raises(ValueError, match=r"Cannot attach \['big.log'\]: over"):
+        svc.draft_bug("T", "D", [], "job1", attach_logs=["big.log"])
+    d = svc.draft_bug("T", "D", [], "job1", attach_logs=["sosreport-h.tar.xz"])
+    with pytest.raises(ValueError, match="big.log"):
+        svc.update_draft(d, attach_logs=["big.log"])
+
+
 def test_draft_does_not_submit(parts):
     svc, lp, _, logs, _ = parts
     draft_id = svc.draft_bug("Title", "Body by alice", ["wifi"], "job1")
@@ -189,9 +227,15 @@ def test_draft_rejects_invalid_bugit_fields(parts, kw):
 def test_saved_dut_info_is_found_across_users(tmp_path, monkeypatch):
     import bugit_v2.models.dut_info as di
 
-    f = tmp_path / "home/ubuntu/snap/bugit/42" / di.DUT_INFO_DIR.name / "dut_info.json"
+    snap_dir = tmp_path / "home/ubuntu/snap/bugit"
+    f = snap_dir / "42" / di.DUT_INFO_DIR.name / "dut_info.json"
     f.parent.mkdir(parents=True)
     f.write_text(di.DutInfo(cid="202401-12345", project="p").model_dump_json())
+    (snap_dir / "current").symlink_to("42")
+    # a retained older revision's copy (cleared in the current one) is ignored
+    old = snap_dir / "41" / di.DUT_INFO_DIR.name / "dut_info.json"
+    old.parent.mkdir(parents=True)
+    old.write_text(di.DutInfo(cid="201901-00000", project="old").model_dump_json())
     monkeypatch.setattr(di, "DUT_INFO_DIR", tmp_path / "nothing" / di.DUT_INFO_DIR.name)
     monkeypatch.setattr(di, "HOST_FS", tmp_path)
     assert di.get_saved_dut_info() is None

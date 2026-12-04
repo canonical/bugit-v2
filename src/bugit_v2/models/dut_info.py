@@ -85,7 +85,8 @@ def _fallback_info_files() -> list[Path]:
     for root in (Path("/"), HOST_FS):
         homes.extend(sorted((root / "home").glob("*")))
         homes.append(root / "root")
-    pattern = f"snap/bugit/*/{DUT_INFO_DIR.name}/dut_info.json"
+    # only the current revision: `bugit.dut-info clear` leaves older revisions' copies
+    pattern = f"snap/bugit/current/{DUT_INFO_DIR.name}/dut_info.json"
     found = {f for home in homes for f in home.glob(pattern) if f.is_file()}
     return sorted(found, key=lambda f: f.stat().st_mtime, reverse=True)
 

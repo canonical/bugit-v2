@@ -4,7 +4,7 @@ import asyncio
 import shutil
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -55,6 +55,8 @@ class JobManager:
         self._max_running = max_running
         self._max_jobs = max_jobs
         self._jobs: dict[str, _Job] = {}
+        # ids of jobs whose logs are still needed (e.g. by unsubmitted drafts)
+        self.pinned: Callable[[], Collection[str]] = lambda: ()
         self._remove_orphans()
 
     def _remove_orphans(self) -> None:
@@ -84,6 +86,12 @@ class JobManager:
                 "Call check_job_status() on it and wait for 'completed'."
             )
         self._evict()
+        if len(self._jobs) >= self._max_jobs:
+            raise RuntimeError(
+                f"All {self._max_jobs} kept log collections are still used by drafts. "
+                "Submit or abandon those drafts (they expire after an hour), "
+                "or reuse one of their logs_job_id."
+            )
         job_id = uuid.uuid4().hex
         directory = self._base / job_id
         directory.mkdir(parents=True)
@@ -112,7 +120,12 @@ class JobManager:
             job.finished_at = time.time()
 
     def _evict(self) -> None:
-        finished = [j for j in self._jobs.values() if j.status != "running"]
+        pinned = set(self.pinned())
+        finished = [
+            j
+            for j in self._jobs.values()
+            if j.status != "running" and j.job_id not in pinned
+        ]
         finished.sort(key=lambda j: j.started_at)
         # make room for the job about to be created
         while len(self._jobs) >= self._max_jobs and finished:

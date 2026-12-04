@@ -140,7 +140,8 @@ def test_attach_files_flag_lists_every_file_grouped(capsys):
     assert "snap_info.log  (7 bytes)" in out
 
 
-def test_cmd_triage_warns_on_cross_submission_selection(capsys):
+def test_cmd_triage_warns_on_cross_submission_selection(capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
     calls: list[str] = []
     triage_args: dict[str, object] = {}
     start_args: dict[str, object] = {}
@@ -391,3 +392,51 @@ def test_attach_sosreport_group_is_only_the_original_tarball(
             "attach_logs": ["sosreport-h.tar.xz", "sosreport-h.tar.xz.sha256"],
         },
     )
+
+
+def test_attach_leaves_out_files_too_large_to_attach(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
+    bugit_mcp.save_state("d1", job_id="job1", attach_chosen=False)
+    big = {
+        "name": "journal.log",
+        "size": 60 * 10**6,
+        "collector": "dmesg",
+        "attachable": False,
+    }
+    calls = []
+
+    class FakeClient:
+        def call(self, tool, **args):
+            calls.append((tool, args))
+            return [*LOGS, big] if tool == "list_collected_logs" else "PREVIEW"
+
+    a = argparse.Namespace(
+        ip="i", draft_id="d1", files=False, groups="dmesg", select=None, all=False
+    )
+    a.none = False
+    assert bugit_mcp.cmd_attach(FakeClient(), a) == 0
+    assert (
+        "not attachable (too large, tell the user): journal.log"
+        in capsys.readouterr().out
+    )
+    assert "journal.log" not in calls[-2][1]["attach_logs"]
+    a.groups, a.select = None, "journal.log"
+    with pytest.raises(bugit_mcp.Usage, match="too large"):
+        bugit_mcp.cmd_attach(FakeClient(), a)
+
+
+def test_edit_reads_the_changes_from_stdin(tmp_path, monkeypatch, capsys):
+    import io
+
+    monkeypatch.setenv("COPILOT_MCP_CONFIG", str(tmp_path / "mcp.json"))
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"title": "shouldn\'t fail"}'))
+    calls = []
+
+    class FakeClient:
+        def call(self, tool, **args):
+            calls.append((tool, args))
+            return "PREVIEW"
+
+    a = argparse.Namespace(draft_id="d1", changes="-")
+    assert bugit_mcp.cmd_edit(FakeClient(), a) == 0
+    assert calls[0] == ("update_draft", {"draft_id": "d1", "title": "shouldn't fail"})

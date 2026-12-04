@@ -22,10 +22,14 @@ T4. Run with `initial_wait` 600, quoting every chosen line; add `--no-sosreport`
 ```sh
 M triage <ip> --tracker <tracker> --severity <severity> --stage <stage> "<label 1>" "<label 2>"
 ```
-It collects logs (sosreport ~10 min), drafts, prints warnings, `errors`/`logs`, the box.
-T5. If exit code is not 0, read `triage-errors.md`.
-T6. **Mandatory.** State each failure's root cause, not the exception text, then run
-`M edit <ip> <draft_id> '{"title": "...", "summary": "...", "actual_result": "..."}'`.
+It collects logs (sosreport ~10 min), prints warnings, `errors`/`logs`, the box.
+T5. On a nonzero exit, read `triage-errors.md`.
+T6. **Mandatory.** Write each failure's root cause, not the exception text:
+```sh
+M edit <ip> <draft_id> - <<'EOF'
+{"title": "...", "summary": "...", "actual_result": "..."}
+EOF
+```
 Skip if `errors`/`logs` are empty.
 
 T7. **Mandatory.** Paste the whole box from the last `M triage`/`M edit` output in a `text` block: every line,
@@ -38,7 +42,7 @@ After T7, run `<skill-dir>/scripts/ask_form.py approve --draft <draft_id>`; pass
 | Answer | Do this |
 | --- | --- |
 | approve | Go to Question C. |
-| edit | Run `M edit <ip> <draft_id> '<JSON of changed fields>'`. Go to T7. |
+| edit | Run `M edit` as in T6 with the changed fields. Go to T7. |
 | reject | Stop; file nothing. |
 
 ## Question C

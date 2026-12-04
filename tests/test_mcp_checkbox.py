@@ -11,10 +11,14 @@ import pytest
 from bugit_v2.mcp_server.checkbox import CheckboxService
 
 
-def make_session(root: Path, name: str, results: dict[str, str], mtime: float | None = None):
+def make_session(
+    root: Path, name: str, results: dict[str, str], mtime: float | None = None
+):
     d = root / name
     (d / "io-logs").mkdir(parents=True)
-    app_blob = base64.b64encode(json.dumps({"testplan_id": "tp::full"}).encode()).decode()
+    app_blob = base64.b64encode(
+        json.dumps({"testplan_id": "tp::full"}).encode()
+    ).decode()
     body = {
         "session": {
             "metadata": {"app_blob": app_blob},
@@ -79,7 +83,9 @@ def test_list_empty_when_nothing_exists(svc: CheckboxService):
     assert svc.list_submissions() == []
 
 
-def test_list_sessions_and_submissions_newest_first(svc: CheckboxService, tmp_path: Path):
+def test_list_sessions_and_submissions_newest_first(
+    svc: CheckboxService, tmp_path: Path
+):
     now = time.time()
     make_session(tmp_path / "sessions", "old", {"a": "pass"}, now - 1000)
     make_session(tmp_path / "sessions", "new", {"a": "fail"}, now - 10)
@@ -115,7 +121,12 @@ def test_failed_cases_from_session(svc: CheckboxService, tmp_path: Path):
     make_session(
         tmp_path / "sessions",
         "s",
-        {"audio/play": "pass", "wifi/connect": "fail", "gpu/crash": "crash", "x": "skip"},
+        {
+            "audio/play": "pass",
+            "wifi/connect": "fail",
+            "gpu/crash": "crash",
+            "x": "skip",
+        },
     )
     cases = svc.get_failed_test_cases("session:s")
     assert {c["test_id"] for c in cases} == {"wifi/connect", "gpu/crash"}
@@ -125,7 +136,9 @@ def test_failed_cases_from_session(svc: CheckboxService, tmp_path: Path):
     assert "failed_at" in wifi
 
 
-def test_list_failed_tests_carries_testplan_and_time(svc: CheckboxService, tmp_path: Path):
+def test_list_failed_tests_carries_testplan_and_time(
+    svc: CheckboxService, tmp_path: Path
+):
     make_session(tmp_path / "sessions", "a", {"wifi/connect": "fail", "ok": "pass"})
     p = make_submission(tmp_path / "subs", "s.tar.xz", {"bad": "fail"})
     rows = svc.list_failed_tests()
@@ -146,11 +159,74 @@ def test_failed_cases_from_submission(svc: CheckboxService, tmp_path: Path):
 def test_job_output_for_session_and_submission(svc: CheckboxService, tmp_path: Path):
     make_session(tmp_path / "sessions", "s", {"wifi/connect": "fail"})
     out = svc.get_job_output("session:s", "wifi/connect")
-    assert out == {"stdout": "out of wifi/connect", "stderr": "err of wifi/connect", "comments": "cmt"}
+    assert out == {
+        "stdout": "out of wifi/connect",
+        "stderr": "err of wifi/connect",
+        "comments": "cmt",
+    }
     p = make_submission(tmp_path / "subs", "s.tar.xz", {"bad": "fail"})
     out = svc.get_job_output(f"submission:{p}", "bad")
     assert out is not None and out["stdout"] == "log of bad"
     assert svc.get_job_output("session:s", "missing") is None
+
+
+@pytest.mark.parametrize("cls", ["InMemoryCheckboxSession", "IterativeCheckboxSession"])
+@pytest.mark.parametrize("io_log", ["{outside}/secret.record.gz", "../secret.record.gz"])
+def test_job_output_never_reads_outside_the_session(
+    tmp_path: Path, cls: str, io_log: str
+):
+    from bugit_v2.checkbox_utils import checkbox_session
+
+    (tmp_path / "secret.stdout").write_text("root only")
+    (tmp_path / "secret.stderr").write_text("root only")
+    d = make_session(tmp_path / "sessions", "s", {"wifi/connect": "fail"})
+    with gzip.open(d / "session", "rt") as f:
+        body = json.load(f)
+    body["session"]["results"]["wifi/connect"][0]["io_log_filename"] = io_log.format(
+        outside=tmp_path
+    )
+    with gzip.open(d / "session", "wt") as f:
+        json.dump(body, f)
+    session = getattr(checkbox_session, cls)(d)
+    out = session.get_job_output("wifi/connect")
+    assert out == {"stdout": "", "stderr": "", "comments": "cmt"}
+    # an absolute path inside the session is still fine (older Checkbox versions)
+    body["session"]["results"]["wifi/connect"][0]["io_log_filename"] = str(
+        d / "io-logs/0.record.gz"
+    )
+    with gzip.open(d / "session", "wt") as f:
+        json.dump(body, f)
+    out = getattr(checkbox_session, cls)(d).get_job_output("wifi/connect")
+    assert out is not None and out["stdout"] == "out of wifi/connect"
+
+
+def test_checkbox_exec_drops_code_loading_env(monkeypatch):
+    import asyncio
+
+    from bugit_v2.checkbox_utils import checkbox_exec as ce
+
+    ran: list[list[str]] = []
+
+    async def fake_run(cmd, **kwargs):
+        ran.append(cmd)
+
+    monkeypatch.setattr(
+        ce,
+        "get_checkbox_info",
+        lambda: ce.CheckboxInfo("deb", "1", Path("/usr/bin/checkbox-cli")),
+    )
+    monkeypatch.setattr(ce, "asp_run", fake_run)
+    env = {
+        "LD_PRELOAD": "/tmp/x.so",
+        "BASH_ENV": "/tmp/x.sh",
+        "BASH_FUNC_ls%%": "() { id; }",
+        "PYTHONPATH": "/tmp",
+        "GCONV_PATH": "/tmp",
+        "WIFI_AP": "ap1",
+    }
+    asyncio.run(ce.checkbox_exec(["list"], env))
+    assert "WIFI_AP=ap1" in ran[0]
+    assert not [a for a in ran[0] if "/tmp" in a or a.startswith("BASH_FUNC")]
 
 
 @pytest.mark.parametrize(

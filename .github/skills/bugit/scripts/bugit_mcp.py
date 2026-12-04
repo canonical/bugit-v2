@@ -521,7 +521,7 @@ def cmd_triage(c: Client, a: argparse.Namespace) -> int:
 
 
 def cmd_edit(c: Client, a: argparse.Namespace) -> int:
-    changes = json.loads(a.changes)
+    changes = json.loads(sys.stdin.read() if a.changes == "-" else a.changes)
     if not isinstance(changes, dict) or not changes:
         raise Usage("changes must be a non-empty JSON object of draft fields")
     c.call("update_draft", draft_id=a.draft_id, **changes)
@@ -532,12 +532,18 @@ def cmd_edit(c: Client, a: argparse.Namespace) -> int:
     return 0
 
 
+def too_large(files: Sequence[dict[str, Any]]) -> list[str]:
+    return [str(f["name"]) for f in files if f.get("attachable") is False]
+
+
 def uploadable(files: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drops the unpacked sosreport copy: only the original tarball is uploaded"""
+    """Drops the unpacked sosreport copy (only the original tarball is uploaded)
+    and the files the server cannot attach (too large)"""
     return [
         f
         for f in files
         if not (f.get("collector") == SOSREPORT and "/" in str(f.get("name")))
+        and f.get("attachable") is not False
     ]
 
 
@@ -579,8 +585,12 @@ def cmd_attach(c: Client, a: argparse.Namespace) -> int:
     job_id = load_state().get(a.draft_id, {}).get("job_id")
     if not job_id:
         raise Usage(f"no logs job is known for draft {a.draft_id}; run `triage` first")
-    files = uploadable(c.call("list_collected_logs", job_id=job_id))
+    collected = c.call("list_collected_logs", job_id=job_id)
+    files = uploadable(collected)
     names = [f["name"] for f in files]
+    big = too_large(collected)
+    if big and not a.none:
+        print(f"not attachable (too large, tell the user): {', '.join(big)}")
     if a.all:
         chosen = names
     elif a.none:
@@ -594,6 +604,8 @@ def cmd_attach(c: Client, a: argparse.Namespace) -> int:
         chosen = [f["name"] for g in wanted for f in groups[g]]
     elif a.select:
         chosen = split_csv(a.select)
+        if oversized := [n for n in chosen if n in big]:
+            raise Usage(f"too large to attach: {', '.join(oversized)}")
         unknown = [n for n in chosen if n not in names]
         if unknown:
             shown = ", ".join(unknown[:5]) + (" ..." if len(unknown) > 5 else "")
@@ -679,7 +691,7 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("edit")
     s.add_argument("ip")
     s.add_argument("draft_id")
-    s.add_argument("changes")
+    s.add_argument("changes", help="JSON object of draft fields, or - for stdin")
     s.set_defaults(fn=cmd_edit)
     s = sub.add_parser("attach")
     s.add_argument("ip")

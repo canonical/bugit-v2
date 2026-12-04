@@ -99,6 +99,24 @@ async def test_old_finished_jobs_are_evicted(tmp_path: Path):
     assert m.status(ids[2])["status"] == "completed"
 
 
+async def test_jobs_needed_by_drafts_are_never_evicted(tmp_path: Path):
+    m = JobManager(tmp_path, ok_collector, max_jobs=2)
+    first = m.start(None)
+    await wait_done(m, first)
+    m.pinned = lambda: {first}
+    second = m.start(None)
+    await wait_done(m, second)
+    third = m.start(None)
+    await wait_done(m, third)
+    assert m.status(first)["status"] == "completed" and m.job_dir(first).is_dir()
+    with pytest.raises(ValueError):
+        m.status(second)
+    # every kept job is pinned: refuse rather than exceed the disk bound
+    m.pinned = lambda: {first, third}
+    with pytest.raises(RuntimeError, match="used by drafts"):
+        m.start(None)
+
+
 async def test_submission_ref_reaches_collector(tmp_path: Path):
     seen = {}
 

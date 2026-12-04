@@ -83,6 +83,34 @@ class AbstractCheckboxSession(abc.ABC):
     def get_job_output(self, job_id: str) -> JobOutput | None:
         pass
 
+    def _session_file(self, filename: str) -> Path | None:
+        """The path of a file of this session, or None if the name points
+        outside of it (via '..', an absolute path or a symlink): session files
+        are not trusted"""
+        path = (self.session_path / filename).resolve()
+        return path if path.is_relative_to(self.session_path.resolve()) else None
+
+    def _job_output(
+        self, job_id: str, io_log_filename: str | None, comments: str
+    ) -> JobOutput:
+        """Reads the stdout/stderr files next to the job's io-log record
+
+        :raises FileNotFoundError: if they are missing
+        """
+        if not io_log_filename:
+            logger.warning(f"Job `{job_id}` does not have associated log records.")
+            return JobOutput(stdout="", stderr="", comments=comments)
+        stdout_path = self._session_file(io_log_filename.replace("record.gz", "stdout"))
+        stderr_path = self._session_file(io_log_filename.replace("record.gz", "stderr"))
+        if stdout_path is None or stderr_path is None:
+            logger.warning(f"Job `{job_id}` has io-logs outside of its session, ignored")
+            return JobOutput(stdout="", stderr="", comments=comments)
+        with open(stdout_path) as f:
+            stdout = f.read().strip()
+        with open(stderr_path) as f:
+            stderr = f.read().strip()
+        return JobOutput(stdout=stdout, stderr=stderr, comments=comments)
+
     @abc.abstractmethod
     def list_jobs(
         self, status_filter: Sequence[JobOutcome] | None = None
@@ -138,17 +166,7 @@ class InMemoryCheckboxSession(AbstractCheckboxSession):
                 or ""  # the key can exist while the value is None
             )
 
-            if io_log_filename:
-                stdout_filename = io_log_filename.replace("record.gz", "stdout")
-                stderr_filename = io_log_filename.replace("record.gz", "stderr")
-                with open(self.session_path / stdout_filename) as f:
-                    stdout = f.read().strip()
-                with open(self.session_path / stderr_filename) as f:
-                    stderr = f.read().strip()
-                return JobOutput(stdout=stdout, stderr=stderr, comments=comments)
-            else:
-                logger.warning(f"Job `{job_id}` does not have associated log records.")
-                return JobOutput(stdout="", stderr="", comments=comments)
+            return self._job_output(job_id, io_log_filename, comments)
 
         except KeyError:
             logger.warning(f"Current session does not have job `{job_id}`.")
@@ -261,17 +279,7 @@ class IterativeCheckboxSession(AbstractCheckboxSession):
             io_log_filename: str | None = last.get("io_log_filename")
             comments = str(last.get("comments", "") or "")
 
-            if io_log_filename:
-                stdout_filename = io_log_filename.replace("record.gz", "stdout")
-                stderr_filename = io_log_filename.replace("record.gz", "stderr")
-                with open(self.session_path / stdout_filename) as f:
-                    stdout = f.read().strip()
-                with open(self.session_path / stderr_filename) as f:
-                    stderr = f.read().strip()
-                return JobOutput(stdout=stdout, stderr=stderr, comments=comments)
-            else:
-                logger.warning(f"Job `{job_id}` does not have associated log records.")
-                return JobOutput(stdout="", stderr="", comments=comments)
+            return self._job_output(job_id, io_log_filename, comments)
 
         except FileNotFoundError as e:
             logger.error(f"Corrupted session with missing file {e}")

@@ -69,3 +69,44 @@ def test_bugit_mcp_command_exits_2_without_key(monkeypatch):
     result = CliRunner().invoke(app, ["--port", "8123"])
     assert result.exit_code == 2
     assert "API key is required" in result.output
+
+
+@pytest.mark.parametrize(
+    ("bind", "local", "allowed"),
+    [
+        ("0:0:0:0:0:0:0:1", "::1", True),
+        ("::1", "0:0:0:0:0:0:0:1", True),
+        ("127.0.0.1", "::ffff:127.0.0.1", True),
+        ("0:0:0:0:0:0:0:0", "10.0.0.5", True),
+        ("::1", "::2", False),
+    ],
+)
+async def test_restrict_local_address_normalizes_ips(bind, local, allowed):
+    from bugit_v2.mcp_server.cli import restrict_local_address
+
+    sent = []
+
+    async def app(scope, receive, send):
+        sent.append("app")
+
+    async def send(m):
+        sent.append(m.get("status"))
+
+    async def receive():
+        return {"type": "http.request"}
+
+    await restrict_local_address(app, bind)(
+        {"type": "http", "server": (local, 8000)}, receive, send
+    )
+    assert (sent == ["app"]) is allowed
+
+
+@pytest.mark.parametrize("port", ["0", "70000"])
+def test_bugit_mcp_command_rejects_out_of_range_port(monkeypatch, port):
+    from typer.testing import CliRunner
+
+    from bugit_v2.apps.mcp_server import app
+
+    monkeypatch.setenv("BUGIT_MCP_API_KEY", "k")
+    result = CliRunner().invoke(app, ["--port", port])
+    assert result.exit_code == 2

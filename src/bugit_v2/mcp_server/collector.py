@@ -91,6 +91,15 @@ def is_unpacked_sosreport(name: str) -> bool:
     return "/" in name and collector_for_file(name) == "sosreport"
 
 
+MAX_ATTACHED_FILE_BYTES = 50 * 10**6
+
+
+def too_large_to_attach(name: str, size: int) -> bool:
+    """Collected files over the limit cannot be attached; the sosreport
+    tarball is uploaded as-is, whatever its size"""
+    return size > MAX_ATTACHED_FILE_BYTES and not is_sosreport_archive(name)
+
+
 def resolve_names(
     requested: Sequence[str], collectors: Mapping[str, Any], base: Sequence[str]
 ) -> list[str]:

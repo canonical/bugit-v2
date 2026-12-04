@@ -12,6 +12,7 @@ from typing import Any, Protocol
 
 from bugit_v2.checkbox_utils.checkbox_session import CheckboxSession
 from bugit_v2.checkbox_utils.models import SimpleCheckboxSubmission
+from bugit_v2.mcp_server.collector import MAX_ATTACHED_FILE_BYTES, too_large_to_attach
 from bugit_v2.models.bug_report import (
     BUG_STATUSES,
     ISSUE_FILE_TIMES,
@@ -40,8 +41,9 @@ _FIELD_OF = {"tags": "additional_tags", "test_case": "job_id"}
 @dataclass(slots=True, frozen=True, kw_only=True)
 class Draft(BugReport):
     """A bugit BugReport awaiting the user's approval, plus what the MCP flow
-    needs to finish it. job_id is the test case whose output goes in the report;
-    checkbox_session/checkbox_submission stay None (the output is redacted)"""
+    needs to finish it. job_id is the test case whose output (job_output) goes
+    in the report; checkbox_session/checkbox_submission stay None (the output
+    is redacted)"""
 
     draft_id: str
     tracker: str
@@ -58,6 +60,9 @@ class Draft(BugReport):
     parts: dict[str, str] | None = None
     # files of the logs job to upload with the bug (relative names); none by default
     attach_logs: list[str] = field(default_factory=list[str])
+    # the redacted output of job_id, read once when the draft is built: the
+    # preview and the filed bug both use it, so they always match
+    job_output: dict[str, str] | None = None
 
 
 def _new_draft_id() -> str:
@@ -70,6 +75,7 @@ def _new_draft_id() -> str:
 def _validate_attach_logs(logs_dir: Path, names: Sequence[str]) -> list[str]:
     root = logs_dir.resolve()
     out: list[str] = []
+    too_large: list[str] = []
     for name in dict.fromkeys(names):
         path = logs_dir / name
         if (
@@ -81,7 +87,15 @@ def _validate_attach_logs(logs_dir: Path, names: Sequence[str]) -> list[str]:
             raise ValueError(
                 f"Cannot attach {name!r}: not a collected log file (see list_collected_logs())"
             )
-        out.append(Path(name).as_posix())
+        rel = Path(name).as_posix()
+        if too_large_to_attach(rel, path.stat().st_size):
+            too_large.append(rel)
+        out.append(rel)
+    if too_large:
+        raise ValueError(
+            f"Cannot attach {too_large}: over {MAX_ATTACHED_FILE_BYTES // 10**6} MB. "
+            "Leave them out of attach_logs (quote what matters in the description)"
+        )
     return out
 
 
@@ -96,7 +110,7 @@ class PendingUploads(Protocol):
 
 
 class PartialSubmission(Exception):
-    """The issue was created but its attachments/finalization failed"""
+    """The issue was created but its settings, attachments or finalization failed"""
 
     def __init__(
         self, result: dict[str, Any], pending: PendingUploads, error: BaseException
@@ -104,6 +118,9 @@ class PartialSubmission(Exception):
         super().__init__(f"{type(error).__name__}: {error}")
         self.result = result
         self.pending = pending
+
+
+type JobOutputFor = Callable[[str, str], Mapping[str, str] | None]
 
 
 class BugTracker(Protocol):
@@ -117,6 +134,7 @@ class BugService:
         *,
         job_dir: Callable[[str], Path],
         redact: Callable[[str], str] = lambda s: s,
+        job_output: JobOutputFor = lambda *_: None,
         default_tracker: str = "launchpad",
         default_project: str | None = None,
         draft_ttl: float = 3600,
@@ -125,6 +143,7 @@ class BugService:
         self._trackers = trackers
         self._job_dir = job_dir
         self._redact = redact
+        self._job_output = job_output
         self._default_tracker = default_tracker
         self._default_project = default_project
         self._ttl = draft_ttl
@@ -279,6 +298,11 @@ class BugService:
             if logs_dir is None:
                 raise ValueError("attach_logs needs a logs_job_id")
             attach_logs = _validate_attach_logs(logs_dir, attach_logs)
+        output = (
+            self._job_output(submission_id, test_case)
+            if submission_id and test_case
+            else None
+        )
 
         return Draft(
             report_id=report_id,
@@ -302,6 +326,7 @@ class BugService:
             job_id=test_case,
             parts=dict(parts) if parts else None,
             attach_logs=list(attach_logs),
+            job_output=dict(output) if output else None,
         )
 
     def _expired(self, draft: Draft) -> bool:
@@ -316,11 +341,20 @@ class BugService:
         if pending is not None:
             pending.discard()
 
+    def _drop_expired(self) -> None:
+        for d in [d for d in self._drafts.values() if self._expired(d)]:
+            self._drop(d.draft_id)
+
     def has_drafts(self) -> bool:
         with self._lock:
-            for d in [d for d in self._drafts.values() if self._expired(d)]:
-                self._drop(d.draft_id)
+            self._drop_expired()
             return bool(self._drafts)
+
+    def referenced_jobs(self) -> set[str]:
+        """Logs jobs that live drafts (incl. unfinished submissions) still need"""
+        with self._lock:
+            self._drop_expired()
+            return {d.logs_job_id for d in self._drafts.values() if d.logs_job_id}
 
     def get_draft(self, draft_id: str) -> Draft:
         with self._lock:
@@ -378,7 +412,7 @@ class BugService:
             raise RuntimeError(
                 f"The bug was filed at {e.result.get('url')} but finishing it failed "
                 f"({e}). Call confirm_submission() with the same draft_id to retry "
-                "only the remaining uploads; do NOT draft it again."
+                "only the remaining steps; do NOT draft it again."
             ) from e
         finally:
             with self._lock:

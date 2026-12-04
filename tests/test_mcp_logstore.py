@@ -151,3 +151,34 @@ def test_expand_archives_blocks_traversal(tmp_path: Path):
     expand_archives(d)
     assert not (tmp_path.parent / "escaped.txt").exists()
     assert not (tmp_path / "escaped.txt").exists()
+
+
+@pytest.mark.parametrize("limit", ["_MAX_UNTAR_BYTES", "_MAX_UNTAR_MEMBERS"])
+def test_expand_archives_drops_a_tarball_over_budget(tmp_path: Path, monkeypatch, limit):
+    from bugit_v2.mcp_server import logstore
+
+    monkeypatch.setattr(logstore, limit, 2)
+    d = tmp_path / "j"
+    d.mkdir()
+    with tarfile.open(d / "bomb.tar.gz", "w:gz") as t:
+        for i in range(3):
+            f = tmp_path / f"f{i}"
+            f.write_text("x")
+            t.add(f, arcname=f"f{i}")
+    expand_archives(d)
+    assert not (d / "bomb").exists()
+    assert (d / "bomb.tar.gz").exists()
+
+
+def test_grep_reads_newline_free_files_in_bounded_pieces(
+    store: LogStore, tmp_path: Path, monkeypatch
+):
+    from bugit_v2.mcp_server import logstore
+
+    monkeypatch.setattr(logstore, "_MAX_GREP_LINE_CHARS", 10)
+    monkeypatch.setattr(logstore, "_MAX_MATCH_CHARS", 5)
+    d = tmp_path / "j"
+    d.mkdir()
+    (d / "dump").write_text("a" * 25 + "error" + "b" * 25 + "\nerror end\n")
+    out = store.grep(d, "dump", "error")
+    assert out.splitlines() == ["1: aaaaa [line truncated]", "2: error [line truncated]"]

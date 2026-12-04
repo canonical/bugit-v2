@@ -26,7 +26,8 @@ def main(
         str | None, typer.Option(help="Address to listen on (default 127.0.0.1)")
     ] = None,
     port: Annotated[
-        int | None, typer.Option(help="Port to listen on (default 8000)")
+        int | None,
+        typer.Option(help="Port to listen on (default 8000)", min=1, max=65535),
     ] = None,
 ):
     try:

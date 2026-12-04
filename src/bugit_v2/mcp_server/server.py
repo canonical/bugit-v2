@@ -19,9 +19,13 @@ from starlette.types import ASGIApp
 
 from bugit_v2.mcp_server.auth import BearerAuthMiddleware
 from bugit_v2.mcp_server.authstate import AuthService
-from bugit_v2.mcp_server.bugs import BugService
+from bugit_v2.mcp_server.bugs import BugService, Draft
 from bugit_v2.mcp_server.checkbox import CheckboxService
-from bugit_v2.mcp_server.collector import collector_for_file, is_unpacked_sosreport
+from bugit_v2.mcp_server.collector import (
+    collector_for_file,
+    is_unpacked_sosreport,
+    too_large_to_attach,
+)
 from bugit_v2.mcp_server.config import McpConfig
 from bugit_v2.mcp_server.jobs import JobManager
 from bugit_v2.mcp_server.logstore import LogStore
@@ -254,7 +258,7 @@ def build_server(
 
     @tool
     async def list_collected_logs(job_id: str) -> list[dict[str, Any]]:
-        """Use this to list ALL the files (name, size, collector, collector_description) collected by a completed job_id. Pass these names as filename to grep_log() and tail_log(). When the user chooses attachments, show the COMPLETE list grouped by collector (never a shortened or suggested subset)."""
+        """Use this to list ALL the files (name, size, collector, collector_description, attachable: false when too large to upload) collected by a completed job_id. Pass these names as filename to grep_log() and tail_log(). When the user chooses attachments, show the COMPLETE list grouped by collector (never a shortened or suggested subset)."""
         files = await blocking(logstore.list_files)(jobs.job_dir(job_id))
         titles = {c["name"]: c["description"] for c in log_catalog}
         titles["context"] = "Test context, job output and collector errors"
@@ -263,7 +267,12 @@ def build_server(
         for f in files:
             key = collector_for_file(f["name"])
             out.append(
-                {**f, "collector": key, "collector_description": titles.get(key, key)}
+                {
+                    **f,
+                    "collector": key,
+                    "collector_description": titles.get(key, key),
+                    "attachable": not too_large_to_attach(f["name"], f["size"]),
+                }
             )
         return out
 
@@ -296,14 +305,8 @@ def build_server(
             extra_info=parts.get("extra_info", ""),
         )
 
-    def _preview(draft: Any) -> str:
-        output = redacted_job_output(
-            checkbox.get_job_output,
-            logstore.redact,
-            draft.submission_id,
-            draft.job_id,
-        )
-        return format_preview(draft, output)
+    def _preview(draft: Draft) -> str:
+        return format_preview(draft, draft.job_output)
 
     async def _create_draft(
         *,
@@ -628,7 +631,7 @@ def build_server(
         """Executes the FINAL, IRREVERSIBLE submission of a draft to the issue tracker. NEVER call this without the user's explicit approval of the draft in this conversation. Needs a draft_id from draft_bug() and a logged-in tracker (see check_auth_status()). If it reports that the bug was filed but finishing it failed, call it again with the same draft_id: only the remaining attachment uploads are retried, no duplicate bug is created."""
         draft = bugs.get_draft(draft_id)
         if url := bugs.filed_url(draft_id):
-            # already approved and filed; only the remaining uploads are retried
+            # already approved and filed; only the remaining steps are retried
             logger.info("Resuming the uploads of %s", url)
             return await blocking(bugs.confirm_submission)(draft_id)
         if draft.logs_job_id and not draft.attach_logs:
@@ -718,25 +721,22 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
         validate_jira=default_validate_jira(JIRA_SERVER_ADDRESS),
     )
 
-    def job_output(submission_id: str, test_case: str) -> dict[str, str] | None:
-        return redacted_job_output(
-            checkbox.get_job_output, redactor.redact, submission_id, test_case
-        )
-
     trackers = {
-        "local": local_tracker(cfg.work_dir / "reports", job_output),
-        "launchpad": launchpad_tracker(lp_submitter, cfg.default_project, job_output),
-        "jira": jira_tracker(
-            jira_submitter, cfg.default_project, auth.jira_credentials, job_output
-        ),
+        "local": local_tracker(cfg.work_dir / "reports"),
+        "launchpad": launchpad_tracker(lp_submitter, cfg.default_project),
+        "jira": jira_tracker(jira_submitter, cfg.default_project, auth.jira_credentials),
     }
     bugs = BugService(
         trackers,
         job_dir=jobs.job_dir,
         redact=redactor.redact,
+        job_output=functools.partial(
+            redacted_job_output, checkbox.get_job_output, redactor.redact
+        ),
         default_tracker=cfg.default_tracker,
         default_project=cfg.default_project,
     )
+    jobs.pinned = bugs.referenced_jobs
 
     def dut_defaults() -> DutInfo | None:
         try:

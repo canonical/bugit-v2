@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import json
 import time
 from pathlib import Path
@@ -17,6 +18,7 @@ from bugit_v2.mcp_server.config import McpConfig
 from bugit_v2.mcp_server.jobs import JobManager
 from bugit_v2.mcp_server.logstore import LogStore
 from bugit_v2.mcp_server.redact import Redactor
+from bugit_v2.mcp_server.report import redacted_job_output
 from bugit_v2.mcp_server.server import ask_log_selection, build_server
 from bugit_v2.models.dut_info import DutInfo
 from tests.test_mcp_checkbox import make_session
@@ -94,6 +96,9 @@ def env(tmp_path: Path):
         {"launchpad": tracker, "jira": FakeTracker()},
         job_dir=jobs.job_dir,
         redact=redactor.redact,
+        job_output=functools.partial(
+            redacted_job_output, checkbox.get_job_output, redactor.redact
+        ),
         default_project="proj",
     )
     auth = AuthService(

@@ -135,14 +135,9 @@ def test_jira_submit_without_credentials_fails():
         t.submit(make_draft(), None)
 
 
-def _output(submission_id: str, test_case: str):
-    assert (submission_id, test_case) == ("session:s1", "a::b")
-    return {"stdout": "out"}
-
-
 def test_submit_maps_every_bugit_field_and_job_context():
     sub = FakeSubmitter()
-    t = launchpad_tracker(lambda: sub, job_output=_output)
+    t = launchpad_tracker(lambda: sub)
     d = make_draft(logs=None)
     d = dataclasses.replace(
         d,
@@ -156,6 +151,7 @@ def test_submit_maps_every_bugit_field_and_job_context():
         series="noble",
         submission_id="session:s1",
         job_id="a::b",
+        job_output={"stdout": "out"},
     )
     t.submit(d, None)
     r = sub.report
@@ -179,11 +175,11 @@ def test_submit_maps_every_bugit_field_and_job_context():
 
 def test_jira_gets_the_same_mapping():
     sub = FakeSubmitter()
-    t = jira_tracker(
-        lambda: sub, credentials=lambda: JiraBasicAuth("e", "t"), job_output=_output
-    )
+    t = jira_tracker(lambda: sub, credentials=lambda: JiraBasicAuth("e", "t"))
     d = make_draft(logs=None)
-    d = dataclasses.replace(d, submission_id="session:s1", job_id="a::b")
+    d = dataclasses.replace(
+        d, submission_id="session:s1", job_id="a::b", job_output={"stdout": "out"}
+    )
     t.submit(d, None)
     assert sub.report is not None
     assert sub.report.job_id == "a::b" and sub.report.severity == "highest"
@@ -221,9 +217,9 @@ def test_only_selected_logs_are_packed(tmp_path: Path) -> None:
 def test_sosreport_tarball_is_uploaded_as_is_without_size_limit(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from bugit_v2.mcp_server import trackers
+    from bugit_v2.mcp_server import collector
 
-    monkeypatch.setattr(trackers, "MAX_ATTACHED_FILE_BYTES", 4)
+    monkeypatch.setattr(collector, "MAX_ATTACHED_FILE_BYTES", 4)
     logs = tmp_path / "logs"
     (logs / "sosreport-h" / "sosreport-h").mkdir(parents=True)
     (logs / "sosreport-h.tar.xz").write_text("big tarball")
@@ -247,17 +243,16 @@ def test_long_job_output_is_attached_as_a_file():
             (filename, Path(attachment_file).read_text())
         )
     )
-    t = jira_tracker(
-        lambda: sub,
-        credentials=lambda: JiraBasicAuth("e", "t"),
-        job_output=lambda *_: {"stdout": "x" * 5000, "stderr": "short", "comments": ""},
-    )
-    t.submit(dataclasses.replace(make_draft(logs=None), submission_id="session:s1", job_id="a::b"), None)  # fmt: skip
+    t = jira_tracker(lambda: sub, credentials=lambda: JiraBasicAuth("e", "t"))
+    out = {"stdout": "x" * 5000, "stderr": "short", "comments": ""}
+    t.submit(dataclasses.replace(make_draft(logs=None), submission_id="session:s1", job_id="a::b", job_output=out), None)  # fmt: skip
     assert sub.raw_uploads == [("job_stdout.txt", "x" * 5000)]
 
 
-def _with_job(d: Draft, tracker: str = "x") -> Draft:
-    return dataclasses.replace(d, tracker=tracker, submission_id="s", job_id="a::b")
+def _with_job(d: Draft, tracker: str = "x", out: dict[str, str] | None = None) -> Draft:
+    return dataclasses.replace(
+        d, tracker=tracker, submission_id="s", job_id="a::b", job_output=out
+    )
 
 
 def test_launchpad_long_output_uses_the_previewed_placeholder():
@@ -266,8 +261,8 @@ def test_launchpad_long_output_uses_the_previewed_placeholder():
     out = {"stdout": "x" * 5000}
     sub = FakeSubmitter()
     sub.upload_attachment = lambda attachment_file, filename=None: None
-    d = _with_job(make_draft(logs=None), "launchpad")
-    launchpad_tracker(lambda: sub, job_output=lambda *_: out).submit(d, None)
+    d = _with_job(make_draft(logs=None), "launchpad", out)
+    launchpad_tracker(lambda: sub).submit(d, None)
     assert sub.report is not None
     assert "x" * 5000 not in sub.report.description
     assert "It's in the job_stdout.txt file" in sub.report.description
@@ -278,8 +273,8 @@ def test_local_tracker_writes_the_previewed_report(tmp_path: Path) -> None:
     from bugit_v2.mcp_server.report import format_preview
 
     out = {"stdout": "<USER> failed", "stderr": "e" * 5000}
-    d = _with_job(make_draft(logs=None), "local")
-    res = local_tracker(tmp_path / "reports", job_output=lambda *_: out).submit(d, None)
+    d = _with_job(make_draft(logs=None), "local", out)
+    res = local_tracker(tmp_path / "reports").submit(d, None)
     files = _archive(res)
     description = json.loads(files["bug-report.json"])["description"]
     assert "[Job Output]" in description and "[Stage]" in description
@@ -321,6 +316,77 @@ def test_failed_upload_resumes_without_creating_another_issue(logs_dir: Path):
     assert sub.finalized
 
 
+class FailsAfterCreating(FakeSubmitter):
+    def __init__(self) -> None:
+        super().__init__()
+        self.created = 0
+        self.settings_saved = False
+
+    def submit(self, bug_report: BugReport) -> Generator[str, None, None]:
+        self.created += 1
+        yield from super().submit(bug_report)
+        raise ConnectionError("saving the settings failed")
+
+    def has_unfinished_submit(self) -> bool:
+        return self.created > 0 and not self.settings_saved
+
+    def resume_submit(self) -> Generator[str, None, None]:
+        self.settings_saved = True
+        yield "saved"
+
+
+def test_failure_after_the_issue_exists_resumes_it_instead_of_refiling(
+    logs_dir: Path,
+):
+    from bugit_v2.mcp_server.bugs import PartialSubmission
+
+    sub = FailsAfterCreating()
+    with pytest.raises(PartialSubmission) as exc:
+        launchpad_tracker(lambda: sub).submit(
+            make_draft(attach_logs=["dmesg-of-boot-0.log"]), logs_dir
+        )
+    assert sub.uploads == [] and not sub.finalized
+    assert exc.value.pending.run()["id"] == "123"
+    assert sub.created == 1 and sub.settings_saved and sub.finalized
+    assert sub.uploads == [("dmesg.tar.xz", ["dmesg-of-boot-0.log"])]
+
+
+def test_failure_before_the_issue_exists_is_a_plain_error(logs_dir: Path):
+    class FailsEarly(FakeSubmitter):
+        def submit(self, bug_report: BugReport) -> Generator[str, None, None]:
+            raise ConnectionError("login failed")
+            yield ""
+
+    with pytest.raises(ConnectionError):
+        launchpad_tracker(FailsEarly).submit(make_draft(), logs_dir)
+
+
+def test_launchpad_settings_resume_without_a_second_series_nomination():
+    from unittest.mock import MagicMock
+
+    from bugit_v2.bug_report_submitters.launchpad_submitter import (
+        _BugSettings,  # pyright: ignore[reportPrivateUsage]
+    )
+    from bugit_v2.bug_report_submitters.launchpad_submitter import LaunchpadSubmitter
+
+    sub = LaunchpadSubmitter()
+    bug = MagicMock()
+    task = bug.bug_tasks[0]
+    task.lp_save.side_effect = [ConnectionError("timeout"), None]
+    sub.lp_bug_object = bug
+    sub._unsaved_settings = _BugSettings(  # pyright: ignore[reportPrivateUsage]
+        "me", "noble", "Confirmed", "High"
+    )
+    with pytest.raises(ConnectionError):
+        list(sub._save_settings())  # pyright: ignore[reportPrivateUsage]
+    assert sub.has_unfinished_submit()
+    list(sub.resume_submit())
+    assert not sub.has_unfinished_submit()
+    bug.addNomination.assert_called_once_with(target="noble")
+    assert task.lp_save.call_count == 2
+    assert (task.assignee, task.status, task.importance) == ("me", "Confirmed", "High")
+
+
 def test_submitters_never_see_raw_checkbox_data(logs_dir: Path) -> None:
     sub = FakeSubmitter()
     d = dataclasses.replace(
@@ -332,3 +398,18 @@ def test_submitters_never_see_raw_checkbox_data(logs_dir: Path) -> None:
     assert sub.report is not None
     assert sub.report.checkbox_session is None
     assert sub.report.checkbox_submission is None
+
+
+def test_oversized_file_fails_before_the_issue_is_created(tmp_path: Path, monkeypatch):
+    from bugit_v2.mcp_server import collector
+
+    monkeypatch.setattr(collector, "MAX_ATTACHED_FILE_BYTES", 4)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "dmesg-of-boot-0.log").write_text("grew after the draft")
+    sub = FakeSubmitter()
+    with pytest.raises(ValueError, match="size limit"):
+        launchpad_tracker(lambda: sub).submit(
+            make_draft(attach_logs=["dmesg-of-boot-0.log"]), logs
+        )
+    assert sub.report is None
