@@ -181,9 +181,11 @@ def test_cmd_triage_warns_on_cross_submission_selection(capsys):
     assert start_args["log_names"] == ["sosreport"]
     err = capsys.readouterr().err
     assert "WARNING: selected tests span 2 different submissions" in err
+    assert "~10 minutes" in err
     a.no_sosreport = True
     assert bugit_mcp.cmd_triage(FakeClient(), a) == 0
     assert start_args["log_names"] is None
+    assert "~10 minutes" not in capsys.readouterr().err
 
 
 def test_submit_needs_approval_and_config(tmp_path, monkeypatch, capsys):

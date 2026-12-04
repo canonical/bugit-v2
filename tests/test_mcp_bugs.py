@@ -45,6 +45,15 @@ def test_draft_with_unknown_tracker_is_rejected(parts):
         svc.draft_bug("Title", "Body", [], None, tracker="bugzilla")
 
 
+def test_draft_id_never_starts_with_a_dash(parts, monkeypatch):
+    svc, *_ = parts
+    ids = iter(["-QGsic_RrO_vrsVe", "QGsic_RrO_vrsVe-"])
+    monkeypatch.setattr(
+        "bugit_v2.mcp_server.bugs.secrets.token_urlsafe", lambda n: next(ids)
+    )
+    assert svc.draft_bug("Title", "Body", [], None) == "QGsic_RrO_vrsVe-"
+
+
 def test_draft_does_not_submit(parts):
     svc, lp, _, logs, _ = parts
     draft_id = svc.draft_bug("Title", "Body by alice", ["wifi"], "job1")

@@ -41,6 +41,8 @@
 - `bugit` skill: `configure.sh` reports an unreachable DUT or a failed SSH login (exit 3) instead of saying the bugit snap is not installed
 - `bugit` skill: every question now comes from `scripts/ask_form.py`, which prints the `ask_user` `requestedSchema` as a JSON object, so a hand-written schema no longer fails with `Expected object, received string`; `lint_skill.sh` flags a question that asks `ask_user` without it
 - `bugit` skill: the draft is visible before approval again: the model pastes the whole box in chat (triage T7, and again after every edit) instead of relying on the approve form, where small models (e.g. Claude Haiku 5.5) replaced it with a placeholder
+- MCP: draft ids never start with `-`, which made `bugit_mcp.py edit/attach/submit` and `ask_form.py approve --draft` read the id as an option (about 1 draft in 64)
+- `bugit` skill: `bugit_mcp.py triage --no-sosreport` no longer warns that sosreport can take ~10 minutes
 
 
 # 0.2.8

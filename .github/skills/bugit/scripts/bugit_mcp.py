@@ -491,9 +491,10 @@ def cmd_triage(c: Client, a: argparse.Namespace) -> int:
     logs = split_csv(a.logs or "")
     if not getattr(a, "no_sosreport", False) and SOSREPORT not in logs:
         logs.append(SOSREPORT)
+    slow = "; sosreport can take up to ~10 minutes" if SOSREPORT in logs else ""
     print(
         f"collecting logs ({', '.join(logs) or 'defaults'}) for {first_test} "
-        f"({first_sub}); sosreport can take up to ~10 minutes...",
+        f"({first_sub}){slow}...",
         file=sys.stderr,
     )
     job_id = start_job(c, first_test, first_sub, logs or None)

@@ -60,6 +60,13 @@ class Draft(BugReport):
     attach_logs: list[str] = field(default_factory=list[str])
 
 
+def _new_draft_id() -> str:
+    # A leading "-" makes command-line clients (argparse) read the id as an option
+    while (draft_id := secrets.token_urlsafe(12)).startswith("-"):
+        pass
+    return draft_id
+
+
 def _validate_attach_logs(logs_dir: Path, names: Sequence[str]) -> list[str]:
     root = logs_dir.resolve()
     out: list[str] = []
@@ -164,7 +171,7 @@ class BugService:
         attach_logs: Sequence[str] = (),
     ) -> str:
         draft = self._build(
-            secrets.token_urlsafe(12),
+            _new_draft_id(),
             self._now(),
             uuid.uuid4(),
             title=title,
