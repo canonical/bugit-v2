@@ -208,8 +208,8 @@ def test_iter_sse_parses_events_and_skips_pings():
     ]
 
 
-@pytest.fixture(params=["sse", "http"])
-def mcp_url(request, tmp_path, monkeypatch):
+@pytest.fixture
+def mcp_url(tmp_path, monkeypatch):
     import socket
     import threading
     import time
@@ -228,7 +228,7 @@ def mcp_url(request, tmp_path, monkeypatch):
     def boom() -> str:
         raise ToolError("it broke")
 
-    app = mcp.sse_app() if request.param == "sse" else mcp.streamable_http_app()
+    app = mcp.streamable_http_app()
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -237,10 +237,9 @@ def mcp_url(request, tmp_path, monkeypatch):
     thread.start()
     while not server.started:
         time.sleep(0.05)
-    path = "/sse" if request.param == "sse" else "/mcp"
     config = {
-        "type": request.param,
-        "url": f"http://127.0.0.1:{port}{path}",
+        "type": "http",
+        "url": f"http://127.0.0.1:{port}/mcp",
         "headers": {},
     }
     (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {"bugit-dut": config}}))
@@ -259,6 +258,33 @@ def test_client_speaks_mcp_with_the_standard_library(mcp_url, capsys):
     # a server without the new tools is reported as too old
     assert bugit_mcp.main(["call", "dut", "triage_failures", "{}"]) == 3
     assert "too old" in capsys.readouterr().err
+
+
+def test_client_is_stateless_on_a_2026_07_28_server(mcp_url):
+    def modes(c):
+        return c._rpc.modern, c._rpc.session_id
+
+    assert bugit_mcp.with_client("dut", modes) == (True, None)
+
+
+def test_client_falls_back_to_the_handshake_for_older_servers(mcp_url, monkeypatch):
+    monkeypatch.setattr(bugit_mcp, "PROTOCOL_VERSION", "2099-01-01")
+
+    def probe(c):
+        return c._rpc.modern, c._rpc.session_id, c.call("echo", text="hi")
+
+    modern, session_id, echoed = bugit_mcp.with_client("dut", probe)
+    assert (modern, echoed) == (False, {"echo": "hi"})
+    assert session_id
+
+
+def test_retired_sse_config_asks_to_run_configure_again(mcp_url, tmp_path):
+    path = tmp_path / "mcp.json"
+    config = json.loads(path.read_text())
+    config["mcpServers"]["bugit-dut"]["type"] = "sse"
+    path.write_text(json.dumps(config))
+    with pytest.raises(bugit_mcp.Usage, match="configure.sh dut"):
+        bugit_mcp.with_client("dut", lambda c: None)
 
 
 def test_submit_is_blocked_until_logs_are_chosen(tmp_path, monkeypatch, capsys):

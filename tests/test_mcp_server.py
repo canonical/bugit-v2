@@ -605,3 +605,156 @@ async def test_failed_tests_carry_cert_status_and_suggested_severity(env):
     groups = await call(server, "list_failed_tests")
     test = groups[0]["tests"][0]
     assert "cert_status" in test and "suggested_severity" in test
+
+
+MODERN = "2026-07-28"
+
+
+class ModernClient:
+    """Raw 2026-07-28 requests: no handshake, each one carries its own _meta"""
+
+    def __init__(self, http, elicitation: bool = True) -> None:
+        self.http = http
+        self.caps: dict[str, Any] = {"elicitation": {"form": {}}} if elicitation else {}
+        self.ids = iter(range(1, 1000))
+
+    def rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        params = {
+            **params,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": MODERN,
+                "io.modelcontextprotocol/clientCapabilities": self.caps,
+            },
+        }
+        resp = self.http.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": next(self.ids),
+                "method": method,
+                "params": params,
+            },
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Mcp-Protocol-Version": MODERN,
+                "Mcp-Method": method,
+                **({"Mcp-Name": params["name"]} if "name" in params else {}),
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert "Mcp-Session-Id" not in resp.headers
+        body = resp.text
+        if resp.headers["content-type"].startswith("text/event-stream"):
+            body = next(
+                line[5:] for line in body.splitlines() if line.startswith("data:")
+            )
+        return json.loads(body)
+
+    def confirm(self, draft_id: str, **retry: Any) -> dict[str, Any]:
+        reply = self.rpc(
+            "tools/call",
+            {"name": "confirm_submission", "arguments": {"draft_id": draft_id}, **retry},
+        )
+        return reply["result"]
+
+
+@pytest.fixture
+def modern(env):
+    from starlette.testclient import TestClient
+
+    server, tracker, jobs = env
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    app = server.streamable_http_app(
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=False
+        )
+    )
+    with TestClient(app) as http:
+        yield server, tracker, jobs, http
+
+
+def _accept(**content: Any) -> dict[str, Any]:
+    return {"action": "accept", "content": content}
+
+
+async def test_modern_server_is_discoverable_and_cacheable(modern):
+    *_, http = modern
+    client = ModernClient(http)
+    found = client.rpc("server/discover", {})["result"]
+    assert MODERN in found["supportedVersions"]
+    assert found["resultType"] == "complete" and found["ttlMs"] > 0
+    tools = client.rpc("tools/list", {})["result"]
+    assert tools["ttlMs"] > 0 and tools["cacheScope"] == "private"
+
+
+async def test_modern_confirm_asks_approval_through_input_required(modern):
+    server, tracker, _, http = modern
+    draft_id = await call(server, "draft_bug", title="T", summary="s")
+    client = ModernClient(http)
+
+    first = client.confirm(draft_id)
+    assert first["resultType"] == "input_required"
+    ask = first["inputRequests"]["approve"]
+    assert "Title: T" in ask["params"]["message"]
+    assert tracker.submitted == []
+
+    done = client.confirm(
+        draft_id,
+        inputResponses={"approve": _accept(approve=True)},
+        requestState=first["requestState"],
+    )
+    assert done["resultType"] == "complete" and not done.get("isError")
+    assert len(tracker.submitted) == 1
+
+
+async def test_modern_decline_blocks_submission(modern):
+    server, tracker, _, http = modern
+    draft_id = await call(server, "draft_bug", title="T", summary="s")
+    client = ModernClient(http)
+    first = client.confirm(draft_id)
+    for answer in (_accept(approve=False), {"action": "decline"}):
+        done = client.confirm(
+            draft_id,
+            inputResponses={"approve": answer},
+            requestState=first["requestState"],
+        )
+        assert done["isError"] and "declined" in done["content"][0]["text"]
+    assert tracker.submitted == []
+
+
+async def test_modern_confirm_asks_the_logs_before_approval(modern):
+    server, tracker, _, http = modern
+    job_id = await _collect(server)
+    name = (await call(server, "list_collected_logs", job_id=job_id))[0]["name"]
+    draft_id = await call(
+        server, "draft_bug", title="T", summary="s", logs_job_id=job_id
+    )
+    client = ModernClient(http)
+
+    first = client.confirm(draft_id)
+    schema = first["inputRequests"]["logs"]["params"]["requestedSchema"]
+    assert name in schema["properties"]["files"]["items"]["enum"]
+
+    second = client.confirm(
+        draft_id,
+        inputResponses={"logs": _accept(files=[name])},
+        requestState=first["requestState"],
+    )
+    assert "approve" in second["inputRequests"]
+    assert tracker.submitted == []
+
+    client.confirm(
+        draft_id,
+        inputResponses={"approve": _accept(approve=True)},
+        requestState=second["requestState"],
+    )
+    assert tracker.submitted[0].attach_logs == [name]
+
+
+async def test_modern_client_without_elicitation_falls_back_to_chat(modern):
+    server, tracker, _, http = modern
+    draft_id = await call(server, "draft_bug", title="T", summary="s")
+    done = ModernClient(http, elicitation=False).confirm(draft_id)
+    assert done["resultType"] == "complete" and not done.get("isError")
+    assert len(tracker.submitted) == 1

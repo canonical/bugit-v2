@@ -1,5 +1,10 @@
 # Unreleased
 
+## Changed
+
+- MCP: migrated to spec 2026-07-28. `confirm_submission` asks for the logs and the approval with input-required results (the client retries with its answers) for clients of that version, and still elicits directly for older ones; `server/discover`, `tools/list` and `prompts/list` carry cache hints
+- `bugit` skill: `bugit_mcp.py` probes `server/discover` and speaks 2026-07-28, falling back to the `initialize` handshake for older snaps; the deprecated SSE transport is no longer supported (`configure.sh` only probes `/mcp`)
+
 ## Added
 
 - MCP playbook/`bugit` skill: the user selects the failed tests first, then the severity (preselected from the chosen tests)

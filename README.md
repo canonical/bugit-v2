@@ -82,7 +82,9 @@ The setting also applies to the [MCP server](#mcp-server-ai-agents); a running
 ## MCP Server (AI agents)
 
 `bugit-mcp` runs a headless [MCP](https://modelcontextprotocol.io) server over Streamable
-HTTP (`/mcp`) for AI agents. Every request needs `Authorization: Bearer <api-key>`.
+HTTP (`/mcp`) for AI agents. Every request needs `Authorization: Bearer <api-key>`. It implements
+the MCP spec 2026-07-28 (stateless requests, `server/discover`, multi round-trip elicitation for
+`confirm_submission`) and still serves clients of earlier versions.
 
 ```bash
 bugit-mcp --api-key SECRET --bind-address 127.0.0.1 --port 8000

@@ -16,7 +16,7 @@ Usage:
 <test> is a label printed by `failures` or a bare test_id.
 `attach` and `submit` refuse to run until `ask_form.py approve --draft <draft_id>` has run for
 the latest draft box (any `edit` draws a new box: paste it and show the form again).
-Needs only python3 >= 3.10 (standard library); speaks MCP over SSE or streamable HTTP.
+Needs only python3 >= 3.10 (standard library); speaks MCP over streamable HTTP.
 Exit codes: 0 ok, 1 usage or config error, 2 tool error, 3 server too old, 4 not logged in.
 """
 
@@ -25,16 +25,12 @@ import itertools
 import json
 import os
 import re
-import socket
 import sys
-import threading
 import time
 from collections.abc import Iterable, Iterator, Sequence
-from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -49,7 +45,10 @@ POLL_SECONDS = 3
 JOB_TIMEOUT = 20 * 60
 SOSREPORT = "sosreport"
 CALL_TIMEOUT = 10 * 60
-PROTOCOL_VERSION = "2025-06-18"
+PROTOCOL_VERSION = "2026-07-28"
+# the initialize handshake of snaps from before 2026-07-28
+LEGACY_PROTOCOL_VERSION = "2025-06-18"
+CLIENT_INFO = {"name": "bugit-skill", "version": "1"}
 
 
 class ToolError(Exception):
@@ -173,158 +172,49 @@ def iter_sse(lines: Iterable[bytes]) -> Iterator[tuple[str, str]]:
 
 
 class Rpc:
-    """Minimal JSON-RPC client for MCP; subclasses only move messages"""
+    """Minimal JSON-RPC client for MCP over streamable HTTP.
+
+    Speaks 2026-07-28 (no handshake, every request carries its own _meta) when the
+    server lists it in server/discover, else the initialize handshake of older snaps.
+    """
 
     def __init__(self, url: str, headers: dict[str, str]) -> None:
         self.url = url
         self.headers = headers
+        self.modern = False
+        self.session_id: str | None = None
         self._ids = itertools.count(1)
 
-    def _post(self, url: str, msg: dict[str, Any], accept: str) -> Any:
+    def _post(self, msg: dict[str, Any]) -> Any:
+        headers = {**self.headers}
+        if self.modern:
+            headers["Mcp-Protocol-Version"] = PROTOCOL_VERSION
+            headers["Mcp-Method"] = msg["method"]
+            if name := (msg.get("params") or {}).get("name"):
+                headers["Mcp-Name"] = str(name)
+        elif self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
         req = Request(
-            url,
+            self.url,
             data=json.dumps(msg).encode(),
             method="POST",
             headers={
-                **self.headers,
+                **headers,
                 "Content-Type": "application/json",
-                "Accept": accept,
+                "Accept": "application/json, text/event-stream",
             },
         )
         try:
             return urlopen(req, timeout=CALL_TIMEOUT)
         except HTTPError as e:
             body = e.read().decode("utf-8", "replace")[:300]
-            raise ToolError(f"HTTP {e.code} from {url}: {body or e.reason}") from None
-
-    def exchange(self, msg: dict[str, Any]) -> dict[str, Any] | None:
-        raise NotImplementedError
-
-    def request(self, method: str, params: dict[str, Any]) -> Any:
-        msg_id = next(self._ids)
-        reply = self.exchange(
-            {"jsonrpc": "2.0", "id": msg_id, "method": method, "params": params}
-        )
-        if reply is None:
-            raise ToolError(f"{method}: no reply from the server")
-        if "error" in reply:
-            raise ToolError(f"{method}: {reply['error'].get('message', reply['error'])}")
-        return reply.get("result")
-
-    def notify(self, method: str) -> None:
-        self.exchange({"jsonrpc": "2.0", "method": method})
-
-    def initialize(self) -> None:
-        self.request(
-            "initialize",
-            {
-                # no capabilities: the server must not ask for approval via elicitation
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "bugit-skill", "version": "1"},
-            },
-        )
-        self.notify("notifications/initialized")
-
-    def close(self) -> None:
-        pass
-
-
-class SseRpc(Rpc):
-    """GET the event stream, POST requests to its endpoint, replies come on the stream"""
-
-    def __init__(self, url: str, headers: dict[str, str]) -> None:
-        super().__init__(url, headers)
-        u = urlsplit(url)
-        conn_cls = HTTPSConnection if u.scheme == "https" else HTTPConnection
-        # a raw connection, so close() can shut the socket down instead of waiting for a ping
-        self._conn = conn_cls(u.netloc, timeout=JOB_TIMEOUT)
-        self._conn.request(
-            "GET",
-            u.path + (f"?{u.query}" if u.query else ""),
-            headers={**headers, "Accept": "text/event-stream"},
-        )
-        self._stream = self._conn.getresponse()
-        if self._stream.status != 200:
             raise ToolError(
-                f"HTTP {self._stream.status} from {url}: {self._stream.reason}"
-            )
-        self._cond = threading.Condition()
-        self._replies: dict[Any, dict[str, Any]] = {}
-        self._endpoint: str | None = None
-        self._error: BaseException | None = None
-        threading.Thread(target=self._read, daemon=True).start()
-        with self._cond:
-            if not self._cond.wait_for(
-                lambda: self._endpoint or self._error, timeout=30
-            ):
-                raise ToolError(f"{url} sent no endpoint event")
-        if self._endpoint is None:
-            raise ToolError(f"{url}: {self._error}")
-
-    def _read(self) -> None:
-        try:
-            for event, data in iter_sse(self._stream):
-                with self._cond:
-                    if event == "endpoint":
-                        self._endpoint = urljoin(self.url, data)
-                    elif event == "message":
-                        self._handle(json.loads(data))
-                    self._cond.notify_all()
-            err: BaseException = ConnectionError("the server closed the event stream")
-        except Exception as e:
-            err = e
-        with self._cond:
-            self._error = err
-            self._cond.notify_all()
-
-    def _handle(self, msg: dict[str, Any]) -> None:
-        if "method" not in msg:
-            self._replies[msg.get("id")] = msg
-        elif "id" in msg and self._endpoint:
-            # a request from the server (ping, ...): this client supports none of them
-            reply = {"jsonrpc": "2.0", "id": msg["id"]}
-            if msg["method"] == "ping":
-                reply["result"] = {}
-            else:
-                reply["error"] = {"code": -32601, "message": "not supported"}
-            threading.Thread(
-                target=lambda: self._post(self._endpoint or "", reply, "*/*").close(),
-                daemon=True,
-            ).start()
+                f"HTTP {e.code} from {self.url}: {body or e.reason}"
+            ) from None
 
     def exchange(self, msg: dict[str, Any]) -> dict[str, Any] | None:
-        assert self._endpoint
-        self._post(self._endpoint, msg, "*/*").close()
-        if "id" not in msg:
-            return None
-        with self._cond:
-            if not self._cond.wait_for(
-                lambda: msg["id"] in self._replies or self._error, timeout=CALL_TIMEOUT
-            ):
-                raise ToolError(f"{msg['method']}: no reply after {CALL_TIMEOUT}s")
-            if msg["id"] not in self._replies:
-                raise ToolError(f"{msg['method']}: {self._error}")
-            return self._replies.pop(msg["id"])
-
-    def close(self) -> None:
-        try:
-            if self._conn.sock:
-                self._conn.sock.shutdown(socket.SHUT_RDWR)
-            self._conn.close()
-        except OSError:
-            pass
-
-
-class HttpRpc(Rpc):
-    """Streamable HTTP: every POST answers with JSON or a short event stream"""
-
-    session_id: str | None = None
-
-    def exchange(self, msg: dict[str, Any]) -> dict[str, Any] | None:
-        if self.session_id:
-            self.headers["Mcp-Session-Id"] = self.session_id
-        with self._post(self.url, msg, "application/json, text/event-stream") as resp:
+        """POST one message; the answer is JSON or a short event stream"""
+        with self._post(msg) as resp:
             self.session_id = resp.headers.get("Mcp-Session-Id") or self.session_id
             if "id" not in msg or resp.status == 202:
                 return None
@@ -336,9 +226,53 @@ class HttpRpc(Rpc):
                 return None
             return json.loads(resp.read() or b"null")
 
-    def initialize(self) -> None:
-        super().initialize()
-        self.headers["Mcp-Protocol-Version"] = PROTOCOL_VERSION
+    def request(self, method: str, params: dict[str, Any]) -> Any:
+        if self.modern:
+            params = {
+                **params,
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+                    # no capabilities: the server must not ask for approval via elicitation
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "io.modelcontextprotocol/clientInfo": CLIENT_INFO,
+                },
+            }
+        reply = self.exchange(
+            {
+                "jsonrpc": "2.0",
+                "id": next(self._ids),
+                "method": method,
+                "params": params,
+            }
+        )
+        if reply is None:
+            raise ToolError(f"{method}: no reply from the server")
+        if "error" in reply:
+            raise ToolError(f"{method}: {reply['error'].get('message', reply['error'])}")
+        return reply.get("result")
+
+    def connect(self) -> None:
+        self.modern = True
+        try:
+            found = self.request("server/discover", {})
+            if PROTOCOL_VERSION in (found or {}).get("supportedVersions", []):
+                return
+        except ToolError:
+            pass
+        self.modern = False
+        self.request(
+            "initialize",
+            {
+                "protocolVersion": LEGACY_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": CLIENT_INFO,
+            },
+        )
+        self.exchange({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.headers["Mcp-Protocol-Version"] = LEGACY_PROTOCOL_VERSION
+
+    def close(self) -> None:
+        pass
 
 
 class Client:
@@ -353,6 +287,10 @@ class Client:
                 "arguments": {k: v for k, v in args.items() if v is not None},
             },
         )
+        if result.get("resultType") == "input_required":
+            raise ToolError(
+                f"{tool}: the server asked for input this client cannot give"
+            )
         text = "\n".join(c.get("text", "") for c in result.get("content") or [])
         if result.get("isError"):
             if "Unknown tool" in text:
@@ -376,10 +314,13 @@ class Client:
 def with_client(ip: str, fn: Any) -> Any:
     entry = server_entry(ip)
     headers = {str(k): str(v) for k, v in (entry.get("headers") or {}).items()}
-    rpc_cls = SseRpc if entry.get("type") == "sse" else HttpRpc
-    rpc = rpc_cls(entry["url"], headers)
+    if entry.get("type") == "sse":
+        raise Usage(
+            f"bugit-{ip} uses the retired SSE transport; run configure.sh {ip} again"
+        )
+    rpc = Rpc(entry["url"], headers)
     try:
-        rpc.initialize()
+        rpc.connect()
         return fn(Client(rpc))
     finally:
         rpc.close()

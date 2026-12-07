@@ -11,9 +11,18 @@ from types import GenericAlias
 from typing import Any, Literal
 
 from mcp import MCPError
+from mcp.server.caching import CacheHint
+from mcp.server.elicitation import render_elicitation_schema
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import (
+    ElicitRequest,
+    ElicitRequestFormParams,
+    ElicitResult,
+    InputRequiredResult,
+)
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field, create_model
 from starlette.types import ASGIApp
 
@@ -51,6 +60,9 @@ logger = logging.getLogger(__name__)
 _MAX_IO_LOG_BYTES = 2 * 1024 * 1024
 
 
+DECLINED = "The user declined to submit this draft; do not retry without asking."
+
+
 class _Approval(BaseModel):
     approve: bool = Field(description="Submit this bug report now?")
 
@@ -80,6 +92,20 @@ async def ask_user_approval(ctx: Context, message: str) -> bool:
     return result.action == "accept" and result.data.approve
 
 
+def _log_selection_model(names: Sequence[str]) -> type[_LogSelection]:
+    files_type: Any = GenericAlias(list, getattr(Literal, "__getitem__")(tuple(names)))
+    return create_model(
+        "_LogSelection",
+        __base__=_LogSelection,
+        files=(
+            files_type,
+            Field(
+                default=[], description="Logs to upload with the bug (none by default)"
+            ),
+        ),
+    )
+
+
 async def ask_log_selection(ctx: Context, names: Sequence[str]) -> list[str] | None:
     """Let the human pick the files to upload (MCP elicitation); None if unsupported or cancelled"""
     from mcp import types
@@ -92,21 +118,49 @@ async def ask_log_selection(ctx: Context, names: Sequence[str]) -> list[str] | N
         return None
     if not supported:
         return None
-    files_type: Any = GenericAlias(list, getattr(Literal, "__getitem__")(tuple(names)))
-    schema = create_model(
-        "_LogSelection",
-        __base__=_LogSelection,
-        files=(
-            files_type,
-            Field(
-                default=[], description="Logs to upload with the bug (none by default)"
-            ),
-        ),
+    result = await ctx.elicit(
+        message="Which logs should be attached?", schema=_log_selection_model(names)
     )
-    result = await ctx.elicit(message="Which logs should be attached?", schema=schema)
     if result.action != "accept":
         return None
     return list(result.data.files)
+
+
+def uses_input_required(ctx: Context) -> bool:
+    """True when the client speaks 2026-07-28+ and can answer elicitations.
+
+    From that version on the server can't send requests mid-call: it returns an
+    InputRequiredResult and the client retries with the answers (MRTR).
+    """
+    try:
+        if ctx.protocol_version not in MODERN_PROTOCOL_VERSIONS:
+            return False
+        caps = ctx.client_capabilities
+    except Exception:
+        return False
+    return caps is not None and caps.elicitation is not None
+
+
+def _form(message: str, schema: type[BaseModel], state: str) -> InputRequiredResult:
+    return InputRequiredResult(
+        result_type="input_required",
+        input_requests={
+            state: ElicitRequest(
+                method="elicitation/create",
+                params=ElicitRequestFormParams(
+                    message=message, requested_schema=render_elicitation_schema(schema)
+                ),
+            )
+        },
+        request_state=state,
+    )
+
+
+def _answer(ctx: Context, key: str) -> ElicitResult | None:
+    answer = (ctx.input_responses or {}).get(key)
+    if isinstance(answer, Mapping):
+        return ElicitResult.model_validate(answer)
+    return answer if isinstance(answer, ElicitResult) else None
 
 
 @dataclass(slots=True)
@@ -157,6 +211,12 @@ def build_server(
             "Hardware bug triage for Canonical's bugit-v2. "
             "Start by invoking the `bug_triage_playbook` prompt."
         ),
+        # tools and prompts are fixed at startup, so clients may cache the lists
+        cache_hints={
+            "server/discover": CacheHint(ttl_ms=60_000, scope="private"),
+            "tools/list": CacheHint(ttl_ms=60_000, scope="private"),
+            "prompts/list": CacheHint(ttl_ms=60_000, scope="private"),
+        },
     )
     state = _Session()
 
@@ -627,13 +687,17 @@ def build_server(
         return await blocking(lambda: _preview(bugs.get_draft(draft_id)))()
 
     @tool
-    async def confirm_submission(draft_id: str, ctx: Context) -> dict[str, Any]:
+    async def confirm_submission(
+        draft_id: str, ctx: Context
+    ) -> dict[str, Any] | InputRequiredResult:
         """Executes the FINAL, IRREVERSIBLE submission of a draft to the issue tracker. NEVER call this without the user's explicit approval of the draft in this conversation. Needs a draft_id from draft_bug() and a logged-in tracker (see check_auth_status()). If it reports that the bug was filed but finishing it failed, call it again with the same draft_id: only the remaining attachment uploads are retried, no duplicate bug is created."""
         draft = bugs.get_draft(draft_id)
         if url := bugs.filed_url(draft_id):
             # already approved and filed; only the remaining steps are retried
             logger.info("Resuming the uploads of %s", url)
             return await blocking(bugs.confirm_submission)(draft_id)
+        if uses_input_required(ctx):
+            return await _confirm_with_input_required(draft_id, ctx)
         if draft.logs_job_id and not draft.attach_logs:
             files = await blocking(logstore.list_files)(jobs.job_dir(draft.logs_job_id))
             names = [f["name"] for f in files if not is_unpacked_sosreport(f["name"])]
@@ -645,9 +709,40 @@ def build_server(
             ctx, f"Submit this bug?\n\n{await blocking(_preview)(draft)}"
         )
         if not approved:
-            raise ValueError(
-                "The user declined to submit this draft; do not retry without asking."
+            raise ValueError(DECLINED)
+        return await blocking(bugs.confirm_submission)(draft_id, draft)
+
+    async def _confirm_with_input_required(
+        draft_id: str, ctx: Context
+    ) -> dict[str, Any] | InputRequiredResult:
+        """Two rounds, the stage being kept in request_state: logs, then approval"""
+        draft = bugs.get_draft(draft_id)
+        if ctx.request_state is None and draft.logs_job_id and not draft.attach_logs:
+            files = await blocking(logstore.list_files)(jobs.job_dir(draft.logs_job_id))
+            names = [f["name"] for f in files if not is_unpacked_sosreport(f["name"])]
+            if names:
+                return _form(
+                    "Which logs should be attached?", _log_selection_model(names), "logs"
+                )
+        if ctx.request_state == "logs":
+            answer = _answer(ctx, "logs")
+            if answer is not None and answer.action == "accept":
+                picked = (answer.content or {}).get("files")
+                files = [str(f) for f in picked] if isinstance(picked, list) else []
+                if files:
+                    bugs.update_draft(draft_id, attach_logs=files)
+                    draft = bugs.get_draft(draft_id)
+        if ctx.request_state != "approve":
+            return _form(
+                f"Submit this bug?\n\n{await blocking(_preview)(draft)}",
+                _Approval,
+                "approve",
             )
+        answer = _answer(ctx, "approve")
+        if answer is None or answer.action != "accept":
+            raise ValueError(DECLINED)
+        if not (answer.content or {}).get("approve"):
+            raise ValueError(DECLINED)
         return await blocking(bugs.confirm_submission)(draft_id, draft)
 
     return mcp

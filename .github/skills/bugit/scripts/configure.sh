@@ -148,15 +148,12 @@ probe() { # path -> http status (responses may stream, so cap time and ignore cu
       -H 'Accept: text/event-stream, application/json' "http://$IP:$port$1" || true
 }
 
-transport="" path=""
-for cand in "http:/mcp" "sse:/sse"; do # /sse: snaps from before the Streamable HTTP switch
-  t="${cand%%:*}" p="${cand#*:}"
-  code="$(probe "$p")"
-  if [ "$code" = "200" ] || [ "$code" = "400" ] || [ "$code" = "405" ] || [ "$code" = "406" ]; then
-    transport="$t" path="$p"; break
-  fi
-done
-[ -n "$transport" ] || { echo "no MCP endpoint responded on $IP:$port (/sse, /mcp)" >&2; exit 4; }
+transport="http" path="/mcp"
+code="$(probe "$path")"
+case "$code" in
+  200|400|405|406) ;;
+  *) echo "no MCP endpoint responded on $IP:$port ($path); the bugit snap may be too old, refresh it" >&2; exit 4 ;;
+esac
 
 url="http://$IP:$port$path"
 mkdir -p "$(dirname "$CONFIG")"
