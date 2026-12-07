@@ -76,6 +76,96 @@ sudo snap set bugit jira-server=<your_url>
 Run `sudo snap unset bugit jira-server` to revert to the default
 (`https://warthogs.atlassian.net`).
 
+The setting also applies to the [MCP server](#mcp-server-ai-agents); a running
+`bugit.mcp` daemon is restarted automatically when the URL changes.
+
+## MCP Server (AI agents)
+
+`bugit-mcp` runs a headless [MCP](https://modelcontextprotocol.io) server over Streamable
+HTTP (`/mcp`) for AI agents. Every request needs `Authorization: Bearer <api-key>`. It implements
+the MCP spec 2026-07-28 (stateless requests, `server/discover`, multi round-trip elicitation for
+`confirm_submission`) and still serves clients of earlier versions.
+
+```bash
+bugit-mcp --api-key SECRET --bind-address 127.0.0.1 --port 8000
+# or via env: BUGIT_MCP_API_KEY, BUGIT_MCP_BIND_ADDRESS, BUGIT_MCP_PORT
+```
+
+As a snap, the daemon runs as a user service (as the login user, not root), is socket-activated on
+port 8000 and exits when idle. Privileged log collectors use password-less `sudo nsenter`:
+
+```bash
+sudo snap set system experimental.user-daemons=true  # required once, before installing
+sudo snap set bugit mcp.bind-address=0.0.0.0 mcp.api-key=SECRET  # key is generated if unset
+sudo snap start --users=all bugit.mcp  # or without sudo: snap start --user bugit.mcp
+```
+
+Client config:
+
+```json
+{
+  "mcpServers": {
+    "bugit-v2": {
+      "type": "http",
+      "url": "http://<host>:8000/mcp",
+      "headers": { "Authorization": "Bearer SECRET" }
+    }
+  }
+}
+```
+
+Start with the `bug_triage_playbook` prompt. Logs returned to the model are redacted (emails,
+IPs, MACs, username). `list_failed_tests()` lists failures grouped by submission (newest first).
+Once logs are collected, `triage_failures()` is the primary path: in one call it finds the error
+of every selected test and drafts ONE bug listing all of them under Affected Test Cases,
+returning the redacted `errors`/`logs` of each test alongside the draft preview. The agent must
+then read `errors`/`logs`, write a real root-cause explanation of *why* the tests failed (not a
+restatement of the exception text), and call `update_draft()` with it before showing anything to
+the user; `draft_bug()` remains available as a manual fallback for drafting a bug
+section-by-section. Drafts use the same report layout as the TUI (`[Summary]`,
+`[Steps to Reproduce]`, ..., `[Additional Information]`, then the redacted `[Job Output]` and
+`[Stage]` on submit) and carry the same fields (severity, stage, platform tags, impacted features/vendors,
+assignee, LP status/series). `get_draft()` previews exactly what will be filed. Nothing is filed
+without an approved `confirm_submission()`; if the bug is created but an attachment upload fails,
+calling it again with the same draft only retries the uploads. Log the user into Launchpad/Jira via
+`check_auth_status()` / `get_login_url()`. Use `tracker="local"` to file without any login: it
+writes the same `bugit-bug-report-<id>.tar.gz` as bugit's local submitter (`bug-report.json`,
+`job_<name>.txt` for long job output and one `<collector>.tar.xz` per log group) to `reports/` in
+the MCP work directory.
+
+### Copilot CLI: `/bugit <ip>`
+
+The `.github/skills/bugit` skill configures the MCP server on a DUT over SSH
+(sets `mcp.bind-address`, stores project/assignee/CID/SKU with `bugit.dut-info set` and the Jira credentials in bugit's own cache,
+reads the API key, detects port and transport: `/mcp`, or `/sse` on older snaps),
+registers `bugit-<ip>` in `~/.copilot/mcp-config.json`, then runs the triage
+workflow: pick a failure (listed as `[testplan @ time] test_id`, grouped by submission), then
+approve the draft. The SSH password is prompted at runtime and never stored. Needs `sshpass`,
+`jq` and `python3` (3.10+, standard library only, no `uv` or other dependencies).
+The triage runs as shell commands through `scripts/bugit_mcp.py`, a dependency-free MCP client
+that reads the server and key from `~/.copilot/mcp-config.json`: `failures` lists failed tests
+grouped by submission, `triage` collects the logs and calls `triage_failures()` (errors/logs and
+one draft for all selected tests, warning but still filing one bug if the chosen tests span more
+than one submission), `edit` updates the draft, `submit --approved` files it, and `auth`/`call`
+cover login status and any other MCP tool. The draft is always shown in full before the
+approve/edit/reject decision is asked. Every question is asked with `ask_user`, and
+`scripts/ask_form.py` prints the exact schema object so the form is never rejected.
+To use it from any directory, copy it to `~/.copilot/skills/bugit`.
+
+### Quick start prompt
+
+Once the MCP server is configured in your agent, paste this to start:
+
+```text
+Use the bugit MCP server to help me file a bug for a failed Checkbox test.
+Start by running its `bug_triage_playbook` prompt and follow it (if prompts
+aren't supported, use the tools in order: list_checkbox_submissions,
+get_failed_test_cases, start_log_collection, check_job_status, triage_failures,
+then update_draft/get_draft as needed). Ask me which failure to investigate, and
+which tracker/project to use (tracker "local" needs no login). Show me the full
+get_draft preview and only call confirm_submission after I explicitly approve.
+```
+
 ## How do I copy and paste?
 
 This varies across different terminal emulators so I'll use gnome-terminal as the example here since it comes with ubuntu by default (and by extension Ptyxis that comes with 25.10 and later).

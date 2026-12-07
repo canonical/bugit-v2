@@ -149,8 +149,7 @@ async def acpidump(
 ) -> None:
     await asp_check_call(
         [
-            "sudo",
-            "--non-interactive",
+            *NSENTER_PREFIX,
             str(Path(os.environ["SNAP"]) / "usr/bin/acpidump"),
             "-o",
             str(target_dir.absolute() / "acpidump.log"),
@@ -192,7 +191,7 @@ async def snap_debug(
     script_path = importlib.resources.files("bugit_v2.dut_utils") / "snap_debug.sh"
     with open(target_dir / "snap_debug.log", "w") as f:
         await asp_check_call(
-            ["sudo", "--non-interactive", str(script_path)],
+            [*NSENTER_PREFIX, "bash", str(script_path)],
             stdout=f,
             timeout=COMMAND_TIMEOUT,
             on_line=on_output,
@@ -311,7 +310,7 @@ async def oem_getlogs(
     if dump_coef_path.exists():
         try:
             subprocess.run(
-                ["sudo", "--non-interactive", "tee", str(dump_coef_path)],
+                [*NSENTER_PREFIX, "tee", str(dump_coef_path)],
                 input="1",
                 text=True,
                 check=True,

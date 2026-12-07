@@ -95,6 +95,23 @@ class BugReportSubmitter[TAuth](abc.ABC):
         self.auth_modal
         """
 
+    def has_unfinished_submit(self) -> bool:
+        """True if submit() raised after the bug was already created
+
+        Callers that retry a failed submission (e.g. the MCP server) check
+        this to call self.resume_submit() instead of self.submit(), which
+        would file a duplicate bug. Submitters that create the bug in a
+        single request can keep this default.
+        """
+        return False
+
+    def resume_submit(self) -> Generator[str | AdvanceMessage, None, None]:
+        """Finishes the steps a failed submit() didn't do on the created bug
+
+        Only called when self.has_unfinished_submit() is True
+        """
+        yield from ()
+
     @abc.abstractmethod
     def upload_attachment(
         self, attachment_file: Path, filename: str | None = None
