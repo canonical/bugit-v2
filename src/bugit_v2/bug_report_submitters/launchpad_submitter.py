@@ -1,7 +1,6 @@
 import os
 import time
-from collections.abc import Callable, Generator
-from dataclasses import dataclass
+from collections.abc import Callable, Generator, Mapping
 from pathlib import Path
 from typing import Any, Literal, cast, final, override
 
@@ -20,7 +19,7 @@ from bugit_v2.bug_report_submitters.bug_report_submitter import (
     BugReportSubmitter,
 )
 from bugit_v2.models.attachment_request import AttachmentRequest
-from bugit_v2.models.bug_report import BugReport, pretty_issue_file_times
+from bugit_v2.models.bug_report import BugReport, Severity, pretty_issue_file_times
 from bugit_v2.utils import is_prod
 
 LP_AUTH_FILE_PATH = Path("/tmp/bugit-v2-launchpad.txt")
@@ -229,20 +228,10 @@ class LaunchpadAuthModal(ModalScreen[tuple[Path, bool] | None]):
             self.dismiss((self.auth, self.query_exactly_one(Checkbox).value))
 
 
-@dataclass(slots=True)
-class _BugSettings:
-    """What submit() still has to save on a bug it created"""
-
-    assignee: Any | None
-    series: Any | None
-    status: str
-    importance: str
-
-
 @final
 class LaunchpadSubmitter(BugReportSubmitter[Path]):
     name = "launchpad_submitter"
-    severity_name_map = {
+    severity_name_map: Mapping[Severity, str] = {
         "highest": "Critical",
         "high": "High",
         "medium": "Medium",
@@ -260,7 +249,9 @@ class LaunchpadSubmitter(BugReportSubmitter[Path]):
 
     lp_client: Launchpad | None = None
     lp_bug_object: Any | None = None  # TODO: make a wrapper for this
-    _unsaved_settings: "_BugSettings | None" = None
+    # the report whose settings weren't saved yet on lp_bug_object
+    _unsaved_report: BugReport | None = None
+    _series_nominated: bool = False
     # only set in attach mode
     attach_request: AttachmentRequest | None = None
     # whether the user's comment has been posted in attach mode
@@ -394,19 +385,17 @@ class LaunchpadSubmitter(BugReportSubmitter[Path]):
         lp_client = self._login()
         yield AdvanceMessage("Launchpad auth succeeded")
 
-        assignee = None
-        series = None
         project = self.check_project_existence(bug_report.project)
         yield AdvanceMessage(f"Project '{bug_report.project}' exists at {project}")
 
         if bug_report.assignee:
-            assignee = self.check_assignee_existence(bug_report.assignee)
+            _ = self.check_assignee_existence(bug_report.assignee)
             yield AdvanceMessage(f"Assignee {bug_report.assignee} exists")
         else:
             yield AdvanceMessage("Assignee unspecified, marking the bug as unassigned")
 
         if bug_report.series:
-            series = self.check_series_existence(bug_report.series)
+            _ = self.check_series_existence(bug_report.series)
             yield AdvanceMessage(f"Series {bug_report.series} exists!")
         else:
             yield AdvanceMessage("Series unspecified, skipping")
@@ -450,44 +439,42 @@ class LaunchpadSubmitter(BugReportSubmitter[Path]):
             f"Created bug: {self.lp_bug_object!s}"  # pyright: ignore[reportUnknownArgumentType]
         )
 
-        self._unsaved_settings = _BugSettings(
-            assignee,
-            series,
-            bug_report.status,
-            # TODO: skip this if severity doesn't exist?
-            self.severity_name_map[bug_report.severity],
-        )
+        self._unsaved_report = bug_report
+        self._series_nominated = False
         yield from self._save_settings()
 
         yield AdvanceMessage(f"Bug URL is: {self.bug_url}")
 
     def _save_settings(self) -> Generator[str, None, None]:
         """Applies the settings left after createBug; safe to call again if it failed"""
-        settings = self._unsaved_settings
-        if not self.lp_bug_object or settings is None:
+        report = self._unsaved_report
+        if not self.lp_bug_object or report is None:
             return
         task = self.lp_bug_object.bug_tasks[0]  # TODO: is it always non-empty?
-        if settings.assignee:
-            yield f"Setting assignee to {settings.assignee}..."
-            task.assignee = settings.assignee
-        if settings.series:
-            yield f"Setting series to {settings.series}"
-            self.lp_bug_object.addNomination(target=settings.series).approve()
+        if report.assignee:
+            yield f"Setting assignee to {report.assignee}..."
+            task.assignee = self.check_assignee_existence(report.assignee)
+        if report.series and not self._series_nominated:
+            yield f"Setting series to {report.series}"
+            self.lp_bug_object.addNomination(
+                target=self.check_series_existence(report.series)
+            ).approve()
             # a nomination can't be added twice, don't redo it on resume
-            settings.series = None
+            self._series_nominated = True
 
-        yield f"Setting status to {settings.status}..."
-        task.status = settings.status
-        yield f"Setting importance to {settings.importance}..."
-        task.importance = settings.importance  # the update request is a side effect
+        yield f"Setting status to {report.status}..."
+        task.status = report.status
+        lp_importance = self.severity_name_map[report.severity]
+        yield f"Setting importance to {lp_importance}..."
+        task.importance = lp_importance  # the update request is a side effect
 
         task.lp_save()
-        self._unsaved_settings = None
+        self._unsaved_report = None
         yield "Saved bug settings"
 
     @override
     def has_unfinished_submit(self) -> bool:
-        return self.lp_bug_object is not None and self._unsaved_settings is not None
+        return self.lp_bug_object is not None and self._unsaved_report is not None
 
     @override
     def resume_submit(self) -> Generator[str | AdvanceMessage, None, None]:

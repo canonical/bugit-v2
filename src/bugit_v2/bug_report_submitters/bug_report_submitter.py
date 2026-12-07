@@ -96,12 +96,20 @@ class BugReportSubmitter[TAuth](abc.ABC):
         """
 
     def has_unfinished_submit(self) -> bool:
-        """True if submit() failed after the bug was created on the tracker,
-        so resume_submit() must be used instead of submitting it again"""
+        """True if submit() raised after the bug was already created
+
+        Callers that retry a failed submission (e.g. the MCP server) check
+        this to call self.resume_submit() instead of self.submit(), which
+        would file a duplicate bug. Submitters that create the bug in a
+        single request can keep this default.
+        """
         return False
 
     def resume_submit(self) -> Generator[str | AdvanceMessage, None, None]:
-        """Finishes the bug settings a failed submit() didn't save"""
+        """Finishes the steps a failed submit() didn't do on the created bug
+
+        Only called when self.has_unfinished_submit() is True
+        """
         yield from ()
 
     @abc.abstractmethod

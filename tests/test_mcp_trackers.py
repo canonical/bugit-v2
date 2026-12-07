@@ -363,28 +363,44 @@ def test_failure_before_the_issue_exists_is_a_plain_error(logs_dir: Path):
 
 def test_launchpad_settings_resume_without_a_second_series_nomination():
     from unittest.mock import MagicMock
+    from uuid import uuid4
 
-    from bugit_v2.bug_report_submitters.launchpad_submitter import (
-        _BugSettings,  # pyright: ignore[reportPrivateUsage]
-    )
     from bugit_v2.bug_report_submitters.launchpad_submitter import LaunchpadSubmitter
 
     sub = LaunchpadSubmitter()
+    sub.lp_client = MagicMock()
+    sub.lp_client.people.__getitem__.side_effect = lambda name: f"person:{name}"
+    sub.lp_client.project.getSeries.side_effect = lambda name: f"series:{name}"
     bug = MagicMock()
     task = bug.bug_tasks[0]
     task.lp_save.side_effect = [ConnectionError("timeout"), None]
     sub.lp_bug_object = bug
-    sub._unsaved_settings = _BugSettings(  # pyright: ignore[reportPrivateUsage]
-        "me", "noble", "Confirmed", "High"
+    sub._unsaved_report = BugReport(  # pyright: ignore[reportPrivateUsage]
+        report_id=uuid4(),
+        title="t",
+        description="d",
+        project="p",
+        severity="high",
+        issue_file_time="immediate",
+        checkbox_session=None,
+        checkbox_submission=None,
+        job_id=None,
+        assignee="me",
+        status="Confirmed",
+        series="noble",
     )
     with pytest.raises(ConnectionError):
         list(sub._save_settings())  # pyright: ignore[reportPrivateUsage]
     assert sub.has_unfinished_submit()
     list(sub.resume_submit())
     assert not sub.has_unfinished_submit()
-    bug.addNomination.assert_called_once_with(target="noble")
+    bug.addNomination.assert_called_once_with(target="series:noble")
     assert task.lp_save.call_count == 2
-    assert (task.assignee, task.status, task.importance) == ("me", "Confirmed", "High")
+    assert (task.assignee, task.status, task.importance) == (
+        "person:me",
+        "Confirmed",
+        "High",
+    )
 
 
 def test_submitters_never_see_raw_checkbox_data(logs_dir: Path) -> None:
