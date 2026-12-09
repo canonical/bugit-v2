@@ -146,6 +146,7 @@ parts:
       - astral-uv
     build-packages:
       - libsystemd-dev
+      - libffi-dev
     stage-packages:
       - dmidecode # provides 'dmidecode'
       - pciutils # provides 'lspci'
