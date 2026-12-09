@@ -117,7 +117,8 @@ apps:
       BUGIT_MCP_IDLE_TIMEOUT: "600"
     sockets:
       mcp:
-        listen-stream: 8000
+        # must be a string: the store's review-tools call .startswith() on it
+        listen-stream: "8000"
 
   oem-getlogs:
     command: usr/bin/oem-getlogs
