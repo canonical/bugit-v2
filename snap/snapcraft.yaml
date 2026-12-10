@@ -110,7 +110,7 @@ apps:
     command: bin/python3 $SNAP/src/bugit_v2/apps/mcp_server.py
     completer: src/bugit_v2/completions/bugit.bash
     daemon: simple
-    daemon-scope: user
+    daemon-scope: system
     install-mode: disable
     plugs: [network, network-bind]
     environment:
