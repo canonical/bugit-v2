@@ -53,6 +53,13 @@ from bugit_v2.mcp_server.triage import (
     last_lines,
 )
 from bugit_v2.models.dut_info import DutInfo
+from bugit_v2.utils.constants import DISK_CACHE_DIR
+from bugit_v2.utils.user_utils import (
+    mkdir_for_normal_user,
+    normal_user_home,
+    resolve_normal_user,
+    set_normal_user,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -752,6 +759,13 @@ def wrap_asgi(app: ASGIApp, cfg: McpConfig) -> ASGIApp:
     return BearerAuthMiddleware(app, cfg.api_key)
 
 
+def _user_cache_dir(home: Path) -> Path:
+    """DISK_CACHE_DIR as seen by the user owning `home`"""
+    if snap := os.environ.get("SNAP_INSTANCE_NAME"):
+        return home / "snap" / snap / "common" / DISK_CACHE_DIR.name
+    return home / ".cache" / DISK_CACHE_DIR.name
+
+
 def build_default_services(cfg: McpConfig) -> dict[str, Any]:
     """Wire the real implementations (Launchpad, Jira, bugit log collectors)"""
     from bugit_v2.bug_report_submitters.jira_submitter import (
@@ -788,13 +802,25 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
     from bugit_v2.utils import is_prod
 
     cfg.work_dir.mkdir(parents=True, exist_ok=True)
-    redactor = Redactor.for_current_user()
+    # Root (the snap's system daemon) does unprivileged work as the normal user
+    normal_user = resolve_normal_user(cfg.normal_user)
+    set_normal_user(normal_user)
+    redactor = Redactor.for_current_user(normal_user)
     home = Path(os.environ.get("SNAP_REAL_HOME") or Path.home())
+    homes = (normal_user_home(normal_user), home) if normal_user else (home,)
     submission_dirs = cfg.submission_dirs or (
-        home / ".local/share/checkbox-ng",
-        home,
+        *(d for h in homes for d in (h / ".local/share/checkbox-ng", h)),
         Path("/var/tmp/checkbox-ng"),
     )
+    reports_dir = cfg.work_dir / "reports"
+    if normal_user and cfg.work_dir == McpConfig().work_dir:
+        # where that user can find them, not under /root
+        reports_dir = (
+            _user_cache_dir(normal_user_home(normal_user))
+            / cfg.work_dir.name
+            / "reports"
+        )
+        mkdir_for_normal_user(reports_dir)
     checkbox = CheckboxService(submission_dirs=submission_dirs)
     jobs = JobManager(
         cfg.work_dir / "jobs",
@@ -817,7 +843,7 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
     )
 
     trackers = {
-        "local": local_tracker(cfg.work_dir / "reports"),
+        "local": local_tracker(reports_dir),
         "launchpad": launchpad_tracker(lp_submitter, cfg.default_project),
         "jira": jira_tracker(jira_submitter, cfg.default_project, auth.jira_credentials),
     }

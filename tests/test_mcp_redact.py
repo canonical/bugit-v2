@@ -110,3 +110,6 @@ def test_root_daemon_redacts_the_dut_login_users(monkeypatch):
     )
     out = Redactor.for_current_user().redact("root cause in /home/ubuntu; nobody")
     assert out == "root cause in /home/<USER>; nobody"
+    # the configured normal user, even with a home outside /home
+    out = Redactor.for_current_user("qa").redact("qa ran it as ubuntu")
+    assert out == "<USER> ran it as <USER>"

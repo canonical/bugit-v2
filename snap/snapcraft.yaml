@@ -98,13 +98,12 @@ apps:
     completer: src/bugit_v2/completions/bugit.bash
 
   mcp:
-    # Headless MCP server for AI agents. Runs as each login user's (not root)
-    # systemd user service, socket-activated by snapd on port 8000, and exits
-    # when idle. Privileged log collectors go through NSENTER_PREFIX
-    # (password-less sudo, see snap/hooks/install). Needs
-    #   sudo snap set system experimental.user-daemons=true
-    # before installing. Configure with:
-    #   sudo snap set bugit mcp.bind-address=<ip> mcp.api-key=<key>
+    # Headless MCP server for AI agents. A system daemon (root), socket-activated
+    # by snapd on port 8000, that exits when idle. Like the checkbox agent, it
+    # does unprivileged work as the DUT's normal user (mcp.normal-user, else
+    # guessed: ubuntu, uid 1000, uid 1001), see bugit_v2/utils/user_utils.py.
+    # Configure with:
+    #   sudo snap set bugit mcp.bind-address=<ip> mcp.api-key=<key> mcp.normal-user=<user>
     command-chain:
       - env_wrapper.sh
     command: bin/python3 $SNAP/src/bugit_v2/apps/mcp_server.py
@@ -146,6 +145,16 @@ parts:
       - astral-uv
     build-packages:
       - libsystemd-dev
+      # armhf/riscv64 have no wheels for some deps (cffi, cryptography on
+      # riscv64, ...) so uv builds them from source
+      - libffi-dev
+      - libssl-dev
+      - pkg-config
+      - on riscv64:
+          # noble's rustc is 1.75, so pyproject.toml caps cryptography at
+          # 46.x (MSRV 1.74) on riscv64
+          - rustc
+          - cargo
     stage-packages:
       - dmidecode # provides 'dmidecode'
       - pciutils # provides 'lspci'

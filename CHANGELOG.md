@@ -1,7 +1,14 @@
 # Unreleased
 
+## Fixed
+
+- snap: armhf and riscv64 builds. `cffi` and, on riscv64, `cryptography` (pulled in by `mcp`) have no wheels there, so they are built from source with `libffi-dev`, `libssl-dev` and noble's Rust 1.75 (`cryptography` is capped below 47 on riscv64 for that); `env_wrapper.sh` knows `riscv64`
+
 ## Changed
 
+- snap: `bugit.mcp` is a system daemon and no longer needs `snap set system experimental.user-daemons=true`; start it with `sudo snap start --enable bugit.mcp`
+- MCP: like the Checkbox agent, the root daemon does unprivileged work as the DUT's normal user (`snap set bugit mcp.normal-user=<user>`, `--normal-user` or `BUGIT_MCP_NORMAL_USER`; guessed as `ubuntu`, uid 1000, then uid 1001). It runs `journalctl`/`snap list` through `sudo --user`, reads that user's Checkbox submissions, redacts that user, files `local` reports to that user's cache, and gives the Launchpad credentials it saves back to that user. `bugit-mcp` run as a normal user is unchanged
+- `bugit` skill: `configure.sh` sets `mcp.normal-user` to the SSH user; `configure.sh`/`cleanup.sh` no longer use `--users=all`
 - MCP: migrated to spec 2026-07-28. `confirm_submission` asks for the logs and the approval with input-required results (the client retries with its answers) for clients of that version, and still elicits directly for older ones; `server/discover`, `tools/list` and `prompts/list` carry cache hints
 - `bugit` skill: `bugit_mcp.py` probes `server/discover` and speaks 2026-07-28, falling back to the `initialize` handshake for older snaps; the deprecated SSE transport is no longer supported (`configure.sh` only probes `/mcp`)
 

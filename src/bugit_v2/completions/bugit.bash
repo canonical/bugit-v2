@@ -114,9 +114,9 @@ _bugit_spec() {
         ;;
     'mcp')
         subcmds=''
-        opts='--api-key --bind-address --port -h --help'
-        valopts='--api-key=text --bind-address=text --port=text'
-        once='--api-key --bind-address --port -h|--help'
+        opts='--api-key --bind-address --port --normal-user -h --help'
+        valopts='--api-key=text --bind-address=text --port=text --normal-user=text'
+        once='--api-key --bind-address --port --normal-user -h|--help'
         args=''
         ;;
     *) subcmds='' opts='' valopts='' once='' args='' ;;

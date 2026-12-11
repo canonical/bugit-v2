@@ -99,24 +99,41 @@ elif [ ! -s "$SNAP_DATA/mcp-api-key" ]; then
     (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$SNAP_DATA/mcp-api-key")
 fi
 
-# The daemon runs as the login user, not root: the key is readable by the 'sudo'
-# group only (the same group that gets password-less sudo, see snap/hooks/install)
+# The daemon runs as root; the key is also readable by the 'sudo' group (the
+# same group that gets password-less sudo, see snap/hooks/install) for clients
+# such as the bugit skill
 if [ -f "$SNAP_DATA/mcp-api-key" ]; then
     chgrp sudo "$SNAP_DATA/mcp-api-key" 2>/dev/null || true
     chmod 640 "$SNAP_DATA/mcp-api-key"
 fi
 
+# The normal (non-root) user the daemon does unprivileged work as, like the
+# checkbox agent's normal_user. Guessed when unset, see utils/user_utils.py
+#   sudo snap set bugit mcp.normal-user=<user>
+MCP_USER="$(snapctl get mcp.normal-user)"
+OLD_MCP_USER="$(cat "$SNAP_DATA/mcp-normal-user" 2>/dev/null || true)"
+if [ -n "$MCP_USER" ]; then
+    if ! printf '%s' "$MCP_USER" | grep -Eq '^[a-z_][a-z0-9_.-]*$' \
+        || ! getent passwd "$MCP_USER" >/dev/null; then
+        echo "mcp.normal-user must be an existing user, e.g. ubuntu (got: '$MCP_USER')" >&2
+        exit 1
+    fi
+    echo "$MCP_USER" > "$SNAP_DATA/mcp-normal-user"
+else
+    rm -f "$SNAP_DATA/mcp-normal-user"
+fi
+
 if [ "$MCP_BIND" != "$OLD_MCP_BIND" ] \
+    || [ "$MCP_USER" != "$OLD_MCP_USER" ] \
     || [ "$(cat "$SNAP_DATA/mcp-api-key" 2>/dev/null || true)" != "$OLD_MCP_KEY" ]; then
     RESTART_MCP=1
 fi
 
 # Restart once, after every setting is written, so a running daemon drops the
-# old key / bind address (socket activation brings it back on demand).
-# It is a user service of every logged-in user (`--users=all`). Stop + start
+# old settings (socket activation brings it back on demand). Stop + start
 # rather than restart: restarting the socket while the service holds it fails.
 if [ -n "$RESTART_MCP" ] \
     && snapctl services bugit.mcp 2>/dev/null | grep -Eq '^bugit\.mcp +enabled'; then
-    snapctl stop --users=all bugit.mcp 2>/dev/null || true
-    snapctl start --users=all bugit.mcp 2>/dev/null || true
+    snapctl stop bugit.mcp 2>/dev/null || true
+    snapctl start bugit.mcp 2>/dev/null || true
 fi

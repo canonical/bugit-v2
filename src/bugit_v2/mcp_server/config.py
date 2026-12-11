@@ -32,6 +32,8 @@ class McpConfig:
     # seconds without any connection before exiting (0 = never). Used under
     # socket activation so the daemon uses no resources when idle
     idle_timeout: int = 0
+    # the user a root daemon does unprivileged work as, see utils/user_utils.py
+    normal_user: str | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> "McpConfig":
@@ -63,6 +65,7 @@ class McpConfig:
                 tuple(Path(p) for p in dirs.split(os.pathsep) if p) if dirs else ()
             ),
             idle_timeout=int(env.get("BUGIT_MCP_IDLE_TIMEOUT") or 0),
+            normal_user=env.get("BUGIT_MCP_NORMAL_USER") or None,
         )
 
     def with_overrides(self, **overrides: Any) -> "McpConfig":

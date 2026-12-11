@@ -17,6 +17,9 @@ case "$SNAP_ARCH" in
 "armhf")
 	export ARCH='arm-linux-gnueabihf'
 	;;
+"riscv64")
+	export ARCH='riscv64-linux-gnu'
+	;;
 *)
 	echo "Unsupported architecture: $SNAP_ARCH"
 	;;
@@ -48,6 +51,9 @@ if [ -f "$SNAP_DATA/mcp-api-key" ]; then
 fi
 if [ -f "$SNAP_DATA/mcp-bind-address" ]; then
 	export BUGIT_MCP_BIND_ADDRESS="$(cat "$SNAP_DATA/mcp-bind-address")"
+fi
+if [ -f "$SNAP_DATA/mcp-normal-user" ]; then
+	export BUGIT_MCP_NORMAL_USER="$(cat "$SNAP_DATA/mcp-normal-user")"
 fi
 
 # https://github.com/snapcrafters/get-iplayer/blob/candidate/snap/local/scripts/launcher
