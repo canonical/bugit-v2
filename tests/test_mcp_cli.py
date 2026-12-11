@@ -18,6 +18,16 @@ def test_refuses_without_key():
         resolve_config({}, api_key=None, bind_address=None, port=None)
 
 
+def test_refuses_an_unknown_normal_user():
+    with pytest.raises(ValueError, match="no-such-user-x"):
+        resolve_config(
+            {"BUGIT_MCP_API_KEY": "k", "BUGIT_MCP_NORMAL_USER": "no-such-user-x"},
+            api_key=None,
+            bind_address=None,
+            port=None,
+        )
+
+
 def test_socket_activation_fd():
     assert socket_activation_fd({"LISTEN_FDS": "1", "LISTEN_PID": "42"}, pid=42) == 3
     assert socket_activation_fd({"LISTEN_FDS": "1", "LISTEN_PID": "41"}, pid=42) is None

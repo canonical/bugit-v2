@@ -24,6 +24,7 @@ from bugit_v2.checkbox_utils.checkbox_session import (
 )
 from bugit_v2.checkbox_utils.models import JobOutcome, SimpleCheckboxSubmission
 from bugit_v2.models.bug_report import BugReport, Severity, pretty_issue_file_times
+from bugit_v2.utils.user_utils import give_to_normal_user
 
 # what each tracker calls a severity, straight from bugit's submitters
 SEVERITY_NAMES: Mapping[str, Mapping[Severity, str]] = {
@@ -163,4 +164,5 @@ class ReportsDirSubmitter(BugReportSubmitter[None]):
             raise RuntimeError("The report archive was not created")
         self._dir.mkdir(parents=True, exist_ok=True)
         shutil.move(self._inner.archive_path, self.bug_url)
+        give_to_normal_user(Path(self.bug_url))
         return f"The bug report archive is at {self.bug_url}"

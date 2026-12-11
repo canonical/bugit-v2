@@ -38,7 +38,7 @@ dut_sudo() { printf '%s\n' "$SSHPASS" | dut "sudo -S -p '' $*"; }
 rc=0
 dut "snap list bugit >/dev/null 2>&1" || rc=$?
 if [ "$rc" = 1 ]; then
-  echo "bugit snap not installed on $IP. Install: sudo snap set system experimental.user-daemons=true; sudo snap install bugit --edge --devmode" >&2
+  echo "bugit snap not installed on $IP. Install: sudo snap install bugit --edge --devmode" >&2
   exit 2
 elif [ "$rc" != 0 ]; then
   echo "cannot reach $USER_NAME@$IP over SSH (exit $rc): check the IP, the network and the SSH password" >&2
@@ -117,7 +117,7 @@ if [ -n "${BUGIT_JIRA_EMAIL:-}" ] && [ -n "${BUGIT_JIRA_TOKEN:-}" ] \
   tmpf="$(dut 'umask 077; mktemp')"
   BUGIT_JIRA_EMAIL="$BUGIT_JIRA_EMAIL" BUGIT_JIRA_TOKEN="$BUGIT_JIRA_TOKEN" \
     jq -nc '{email:env.BUGIT_JIRA_EMAIL, token:env.BUGIT_JIRA_TOKEN}' | dut "cat > $tmpf"
-  # owned by the DUT user so the bugit TUI and the MCP user daemon can read/refresh it
+  # owned by the DUT user so the bugit TUI and the MCP daemon (as this normal user) can read/refresh it
   dut_sudo "sh -c 'mkdir -p $(dirname $JIRA_CREDS) && install -m 600 -o $(q "$USER_NAME") $tmpf $JIRA_CREDS; rc=\$?; rm -f $tmpf; exit \$rc'" >/dev/null \
     || { echo "could not store the Jira credentials on $IP" >&2; exit 5; }
   applied+=(jira_credentials)
@@ -140,7 +140,12 @@ fi
 port="$(dut "grep -rhoE 'listen-stream: *[0-9.:]*[0-9]+' /snap/bugit/current/meta/snap.yaml 2>/dev/null | grep -oE '[0-9]+\$' | head -1" || true)"
 port="${port:-8000}"
 
-dut_sudo "snap start --enable --users=all bugit.mcp" >/dev/null 2>&1 || true
+# The root daemon does unprivileged work as this (the SSH) user
+if [ "$(dut "snap get bugit mcp.normal-user 2>/dev/null" || true)" != "$USER_NAME" ]; then
+  dut_sudo "snap set bugit mcp.normal-user=$(q "$USER_NAME")" >/dev/null 2>&1 || true
+fi
+
+dut_sudo "snap start --enable bugit.mcp" >/dev/null 2>&1 || true
 
 probe() { # path -> http status (responses may stream, so cap time and ignore curl timeout code)
   printf 'Authorization: Bearer %s\n' "$key" \

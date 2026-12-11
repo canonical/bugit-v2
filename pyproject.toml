@@ -38,6 +38,10 @@ dev = [
     "httpx>=0.29.0",
 ]
 
+[tool.uv]
+# riscv64 has no cryptography wheels; 47+ needs a newer rust than noble's 1.75
+constraint-dependencies = ["cryptography<47; platform_machine == 'riscv64'"]
+
 [tool.hatch.build.targets.sdist]
 include = ["src/bugit_v2"]
 

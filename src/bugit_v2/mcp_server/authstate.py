@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from bugit_v2.bug_report_submitters.jira_submitter import JiraBasicAuth
+from bugit_v2.utils.user_utils import give_to_normal_user
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,8 @@ class RealLaunchpadLoginFlow:
             except HTTPError:
                 return False  # the human hasn't approved it yet
             self._credentials.save_to_path(str(auth_file))
+            # shared with the TUI, which runs as the normal user
+            give_to_normal_user(auth_file)
             self._credentials = None
             return True
 
