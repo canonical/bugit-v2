@@ -142,7 +142,8 @@ port="${port:-8000}"
 
 # The root daemon does unprivileged work as this (the SSH) user
 if [ "$(dut "snap get bugit mcp.normal-user 2>/dev/null" || true)" != "$USER_NAME" ]; then
-  dut_sudo "snap set bugit mcp.normal-user=$(q "$USER_NAME")" >/dev/null 2>&1 || true
+  dut_sudo "snap set bugit mcp.normal-user=$(q "$USER_NAME")" >&2 \
+    || { echo "could not set mcp.normal-user=$USER_NAME on $IP (details above)" >&2; exit 5; }
 fi
 
 dut_sudo "snap start --enable bugit.mcp" >/dev/null 2>&1 || true

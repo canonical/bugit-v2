@@ -109,17 +109,50 @@ def give_to_normal_user(*paths: Path) -> None:
     entry = pwd.getpwnam(user)
     for path in paths:
         try:
-            os.chown(path, entry.pw_uid, entry.pw_gid)
+            # never follow a symlink the user may have swapped in
+            os.chown(path, entry.pw_uid, entry.pw_gid, follow_symlinks=False)
         except OSError:
             logger.exception("Could not give %s to %s", path, user)
 
 
 def mkdir_for_normal_user(path: Path) -> None:
-    """mkdir -p, with every created directory owned by the normal user"""
-    missing: list[Path] = []
-    p = path
-    while not p.exists():
-        missing.append(p)
-        p = p.parent
-    path.mkdir(parents=True, exist_ok=True)
-    give_to_normal_user(*reversed(missing))
+    """mkdir -p, with every created directory owned by the normal user.
+
+    Below the user's home, each component is opened relative to its parent's
+    descriptor without following symlinks, and ownership is handed over through
+    that descriptor, so the user can't redirect root's chown with a symlink.
+    """
+    user = get_normal_user()
+    if user is None:
+        path.mkdir(parents=True, exist_ok=True)
+        return
+    entry = pwd.getpwnam(user)
+    home = Path(os.path.realpath(entry.pw_dir))
+    # lexical on purpose: resolving `path` would follow user-controlled symlinks
+    try:
+        parts = path.relative_to(entry.pw_dir).parts
+    except ValueError:
+        try:
+            parts = path.relative_to(home).parts
+        except ValueError:
+            logger.warning("%s is outside %s's home, creating it as root", path, user)
+            path.mkdir(parents=True, exist_ok=True)
+            return
+
+    if ".." in parts:
+        raise ValueError(f"Refusing to create {path}: '..' component")
+
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(home, flags)
+    try:
+        for name in parts:
+            try:
+                child = os.open(name, flags, dir_fd=fd)
+            except FileNotFoundError:
+                os.mkdir(name, dir_fd=fd)
+                child = os.open(name, flags, dir_fd=fd)
+                os.fchown(child, entry.pw_uid, entry.pw_gid)
+            os.close(fd)
+            fd = child
+    finally:
+        os.close(fd)

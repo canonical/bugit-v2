@@ -861,6 +861,8 @@ def build_default_services(cfg: McpConfig) -> dict[str, Any]:
 
     def dut_defaults() -> DutInfo | None:
         try:
+            if normal_user:
+                return get_saved_dut_info(user_home=normal_user_home(normal_user))
             return get_saved_dut_info(search_other_users=True)
         except Exception:
             logger.exception("Could not read the saved dut-info")

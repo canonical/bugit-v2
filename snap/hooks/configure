@@ -113,7 +113,7 @@ fi
 MCP_USER="$(snapctl get mcp.normal-user)"
 OLD_MCP_USER="$(cat "$SNAP_DATA/mcp-normal-user" 2>/dev/null || true)"
 if [ -n "$MCP_USER" ]; then
-    if ! printf '%s' "$MCP_USER" | grep -Eq '^[a-z_][a-z0-9_.-]*$' \
+    if ! printf '%s' "$MCP_USER" | grep -Eq '^[A-Za-z_][A-Za-z0-9_.-]*$' \
         || ! getent passwd "$MCP_USER" >/dev/null; then
         echo "mcp.normal-user must be an existing user, e.g. ubuntu (got: '$MCP_USER')" >&2
         exit 1

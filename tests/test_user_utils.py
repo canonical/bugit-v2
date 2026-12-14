@@ -82,11 +82,27 @@ def test_as_normal_user_wraps_only_as_root(users, monkeypatch):
 def test_mkdir_gives_only_the_created_dirs_to_the_normal_user(
     users, monkeypatch, tmp_path: Path
 ):
-    chowned: list[tuple[Path, int, int]] = []
+    users["bob"].pw_dir = str(tmp_path)
+    (tmp_path / "a").mkdir()
+    chowned: list[tuple[int, int]] = []
     monkeypatch.setattr(
-        user_utils.os, "chown", lambda p, uid, gid: chowned.append((p, uid, gid))
+        user_utils.os, "fchown", lambda fd, uid, gid: chowned.append((uid, gid))
     )
     user_utils.set_normal_user("bob")
-    user_utils.mkdir_for_normal_user(tmp_path / "a" / "b")
-    assert (tmp_path / "a" / "b").is_dir()
-    assert chowned == [(tmp_path / "a", 1001, 1001), (tmp_path / "a" / "b", 1001, 1001)]
+    user_utils.mkdir_for_normal_user(tmp_path / "a" / "b" / "c")
+    assert (tmp_path / "a" / "b" / "c").is_dir()
+    assert chowned == [(1001, 1001), (1001, 1001)]
+
+
+def test_mkdir_refuses_symlinked_components(users, monkeypatch, tmp_path: Path):
+    users["bob"].pw_dir = str(tmp_path / "home")
+    (tmp_path / "home").mkdir()
+    (tmp_path / "secret").mkdir()
+    (tmp_path / "home" / "a").symlink_to(tmp_path / "secret")
+    chowned: list[int] = []
+    monkeypatch.setattr(user_utils.os, "fchown", lambda *a: chowned.append(1))
+    user_utils.set_normal_user("bob")
+    with pytest.raises(OSError):
+        user_utils.mkdir_for_normal_user(tmp_path / "home" / "a" / "b")
+    assert not (tmp_path / "secret" / "b").exists()
+    assert chowned == []
