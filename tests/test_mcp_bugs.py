@@ -243,7 +243,9 @@ def test_saved_dut_info_is_found_across_users(tmp_path, monkeypatch):
     assert info and info.cid == "202401-12345" and info.project == "p"
 
     # a selected user is read alone: no fallback to other users' files
-    assert di.get_saved_dut_info(user_home=tmp_path / "home/ubuntu").cid == "202401-12345"  # type: ignore[union-attr]
+    info = di.get_saved_dut_info(user_home=tmp_path / "home/ubuntu")
+    assert info is not None
+    assert info.cid == "202401-12345"
     assert di.get_saved_dut_info(user_home=tmp_path / "home/other") is None
 
 
