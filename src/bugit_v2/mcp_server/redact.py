@@ -52,8 +52,9 @@ class Redactor:
         )
 
     @classmethod
-    def for_current_user(cls) -> "Redactor":
-        """The current user; for the root daemon, the DUT's login users instead"""
+    def for_current_user(cls, normal_user: str | None = None) -> "Redactor":
+        """The current user; for the root daemon, its normal user and the DUT's
+        login users instead"""
         try:
             user = getpass.getuser()
         except (KeyError, OSError):
@@ -61,9 +62,9 @@ class Redactor:
         if user not in (None, "root"):
             return cls(user)
         try:
-            return cls(usernames=_login_users())
+            return cls(normal_user, usernames=_login_users())
         except OSError:
-            return cls(None)
+            return cls(normal_user)
 
     def redact(self, text: str) -> str:
         text = _EMAIL.sub("<EMAIL>", text)

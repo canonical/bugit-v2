@@ -199,6 +199,7 @@ _bugit__mcp() {
         '--api-key=[Bearer API key clients must send]:api-key: ' \
         '--bind-address=[Address to listen on (default 127.0.0.1)]:bind-address: ' \
         '--port=[Port to listen on (default 8000)]:port: ' \
+        '--normal-user=[When run as root, the user to do unprivileged work as (default\: ubuntu, else uid 1000, else 1001)]:normal-user: ' \
         '(-h --help)'{-h,--help}'[Show this message and exit]'
 }
 

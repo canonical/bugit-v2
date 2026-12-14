@@ -242,6 +242,12 @@ def test_saved_dut_info_is_found_across_users(tmp_path, monkeypatch):
     info = di.get_saved_dut_info(search_other_users=True)
     assert info and info.cid == "202401-12345" and info.project == "p"
 
+    # a selected user is read alone: no fallback to other users' files
+    info = di.get_saved_dut_info(user_home=tmp_path / "home/ubuntu")
+    assert info is not None
+    assert info.cid == "202401-12345"
+    assert di.get_saved_dut_info(user_home=tmp_path / "home/other") is None
+
 
 def test_logs_not_attached_unless_selected(parts):
     svc, lp, _, logs, _ = parts

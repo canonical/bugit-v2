@@ -29,10 +29,21 @@ def main(
         int | None,
         typer.Option(help="Port to listen on (default 8000)", min=1, max=65535),
     ] = None,
+    normal_user: Annotated[
+        str | None,
+        typer.Option(
+            help="When run as root, the user to do unprivileged work as "
+            + "(default: ubuntu, else uid 1000, else 1001). Env: BUGIT_MCP_NORMAL_USER"
+        ),
+    ] = None,
 ):
     try:
         cfg = resolve_config(
-            os.environ, api_key=api_key, bind_address=bind_address, port=port
+            os.environ,
+            api_key=api_key,
+            bind_address=bind_address,
+            port=port,
+            normal_user=normal_user,
         )
     except ValueError as e:
         typer.echo(str(e), err=True)

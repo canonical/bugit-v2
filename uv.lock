@@ -1,12 +1,19 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12, <4.0.0"
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
-    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy'",
-    "python_full_version < '3.14'",
+    "python_full_version >= '3.15' and platform_machine == 'riscv64' and platform_python_implementation != 'PyPy'",
+    "python_full_version >= '3.15' and platform_machine != 'riscv64' and platform_python_implementation != 'PyPy'",
+    "python_full_version == '3.14.*' and platform_machine == 'riscv64' and platform_python_implementation != 'PyPy'",
+    "python_full_version == '3.14.*' and platform_machine != 'riscv64' and platform_python_implementation != 'PyPy'",
+    "python_full_version >= '3.14' and platform_machine == 'riscv64' and platform_python_implementation == 'PyPy'",
+    "python_full_version >= '3.14' and platform_machine != 'riscv64' and platform_python_implementation == 'PyPy'",
+    "python_full_version < '3.14' and platform_machine == 'riscv64'",
+    "python_full_version < '3.14' and platform_machine != 'riscv64'",
 ]
+
+[manifest]
+constraints = [{ name = "cryptography", marker = "platform_machine == 'riscv64'", specifier = "<47" }]
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -595,8 +602,34 @@ wheels = [
 
 [[package]]
 name = "cryptography"
+version = "46.0.7"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15' and platform_machine == 'riscv64' and platform_python_implementation != 'PyPy'",
+    "python_full_version == '3.14.*' and platform_machine == 'riscv64' and platform_python_implementation != 'PyPy'",
+    "python_full_version >= '3.14' and platform_machine == 'riscv64' and platform_python_implementation == 'PyPy'",
+    "python_full_version < '3.14' and platform_machine == 'riscv64'",
+]
+dependencies = [
+    { name = "cffi", marker = "platform_python_implementation != 'PyPy'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/47/93/ac8f3d5ff04d54bc814e961a43ae5b0b146154c89c61b47bb07557679b18/cryptography-46.0.7.tar.gz", hash = "sha256:e4cfd68c5f3e0bfdad0d38e023239b96a2fe84146481852dffbcca442c245aa5", size = 750652, upload-time = "2026-04-08T01:57:54.692Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0b/5d/4a8f770695d73be252331e60e526291e3df0c9b27556a90a6b47bccca4c2/cryptography-46.0.7-cp311-abi3-macosx_10_9_universal2.whl", hash = "sha256:ea42cbe97209df307fdc3b155f1b6fa2577c0defa8f1f7d3be7d31d189108ad4", size = 7179869, upload-time = "2026-04-08T01:56:17.157Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/56/15619b210e689c5403bb0540e4cb7dbf11a6bf42e483b7644e471a2812b3/cryptography-46.0.7-cp314-cp314t-macosx_10_9_universal2.whl", hash = "sha256:d151173275e1728cf7839aaa80c34fe550c04ddb27b34f48c232193df8db5842", size = 7119671, upload-time = "2026-04-08T01:56:44Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/7f/cd42fc3614386bc0c12f0cb3c4ae1fc2bbca5c9662dfed031514911d513d/cryptography-46.0.7-cp38-abi3-macosx_10_9_universal2.whl", hash = "sha256:462ad5cb1c148a22b2e3bcc5ad52504dff325d17daf5df8d88c17dda1f75f2a4", size = 7165618, upload-time = "2026-04-08T01:57:10.645Z" },
+]
+
+[[package]]
+name = "cryptography"
 version = "51.0.0"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15' and platform_machine != 'riscv64' and platform_python_implementation != 'PyPy'",
+    "python_full_version == '3.14.*' and platform_machine != 'riscv64' and platform_python_implementation != 'PyPy'",
+    "python_full_version >= '3.14' and platform_machine != 'riscv64' and platform_python_implementation == 'PyPy'",
+    "python_full_version < '3.14' and platform_machine != 'riscv64'",
+]
 dependencies = [
     { name = "cffi", marker = "platform_python_implementation != 'PyPy'" },
 ]
@@ -2059,7 +2092,8 @@ wheels = [
 
 [package.optional-dependencies]
 crypto = [
-    { name = "cryptography" },
+    { name = "cryptography", version = "46.0.7", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'riscv64'" },
+    { name = "cryptography", version = "51.0.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'riscv64'" },
 ]
 
 [[package]]

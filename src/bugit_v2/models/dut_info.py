@@ -73,14 +73,24 @@ class DutInfo(BaseModel):
     ) = None
 
 
-def get_saved_dut_info(search_other_users: bool = False) -> DutInfo | None:
+def get_saved_dut_info(
+    search_other_users: bool = False, user_home: Path | None = None
+) -> DutInfo | None:
     """
     :param search_other_users: if this user has no dut-info, use the newest
         one saved by any user. For the root MCP daemon, since `bugit.dut-info`
         writes under the invoking user's SNAP_USER_DATA
+    :param user_home: read only this user's current-revision dut-info (the
+        MCP daemon's selected normal user); no other user is searched
     """
     info_file = DUT_INFO_DIR / "dut_info.json"
-    if not info_file.exists():
+    if user_home is not None:
+        info_file = (
+            user_home / "snap/bugit/current" / DUT_INFO_DIR.name / "dut_info.json"
+        )
+        if not info_file.is_file():
+            return None
+    elif not info_file.exists():
         if not search_other_users:
             return None
         homes: list[Path] = []

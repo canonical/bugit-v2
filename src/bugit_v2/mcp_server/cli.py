@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from bugit_v2.mcp_server.config import McpConfig
+from bugit_v2.utils.user_utils import check_user_exists
 
 SD_LISTEN_FDS_START = 3
 
@@ -18,10 +19,13 @@ def resolve_config(
     api_key: str | None,
     bind_address: str | None,
     port: int | None,
+    normal_user: str | None = None,
 ) -> McpConfig:
     cfg = McpConfig.from_env(env).with_overrides(
-        api_key=api_key, bind_address=bind_address, port=port
+        api_key=api_key, bind_address=bind_address, port=port, normal_user=normal_user
     )
+    if cfg.normal_user and not check_user_exists(cfg.normal_user):
+        raise ValueError(f"User '{cfg.normal_user}' doesn't exist")
     if not cfg.api_key:
         raise ValueError(
             "An API key is required: use --api-key, BUGIT_MCP_API_KEY, "

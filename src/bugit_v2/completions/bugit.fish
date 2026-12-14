@@ -29,7 +29,7 @@ function __bugit_valopts --argument-names path
         case 'dut-info set'
             printf '%s\n' '-c' '--cid' '-k' '--sku' '-p' '--project' '-ja' '--jira-assignee' '-la' '--lp-assignee' '-pt' '--platform-tags' '-t' '--tags'
         case 'mcp'
-            printf '%s\n' '--api-key' '--bind-address' '--port'
+            printf '%s\n' '--api-key' '--bind-address' '--port' '--normal-user'
     end
 end
 
@@ -212,6 +212,7 @@ complete -c 'bugit.mcp' -f
 complete -c 'bugit.mcp' -n "__bugit_at 'mcp'" -l 'api-key' -r -f -d 'Bearer API key clients must send'
 complete -c 'bugit.mcp' -n "__bugit_at 'mcp'" -l 'bind-address' -r -f -d 'Address to listen on (default 127.0.0.1)'
 complete -c 'bugit.mcp' -n "__bugit_at 'mcp'" -l 'port' -r -f -d 'Port to listen on (default 8000)'
+complete -c 'bugit.mcp' -n "__bugit_at 'mcp'" -l 'normal-user' -r -f -d 'When run as root, the user to do unprivileged work as (default: ubuntu, else uid 1000, else 1001)'
 complete -c 'bugit.mcp' -n "__bugit_at 'mcp'" -s 'h' -l 'help' -d 'Show this message and exit'
 
 # bugit-mcp
@@ -219,4 +220,5 @@ complete -c 'bugit-mcp' -f
 complete -c 'bugit-mcp' -n "__bugit_at 'mcp'" -l 'api-key' -r -f -d 'Bearer API key clients must send'
 complete -c 'bugit-mcp' -n "__bugit_at 'mcp'" -l 'bind-address' -r -f -d 'Address to listen on (default 127.0.0.1)'
 complete -c 'bugit-mcp' -n "__bugit_at 'mcp'" -l 'port' -r -f -d 'Port to listen on (default 8000)'
+complete -c 'bugit-mcp' -n "__bugit_at 'mcp'" -l 'normal-user' -r -f -d 'When run as root, the user to do unprivileged work as (default: ubuntu, else uid 1000, else 1001)'
 complete -c 'bugit-mcp' -n "__bugit_at 'mcp'" -s 'h' -l 'help' -d 'Show this message and exit'

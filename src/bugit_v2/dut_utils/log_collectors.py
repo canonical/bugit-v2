@@ -25,6 +25,7 @@ from bugit_v2.utils import host_is_ubuntu_core, is_snap
 from bugit_v2.utils.ai_config import get_ai_config
 from bugit_v2.utils.async_subprocess import asp_check_call, asp_check_output
 from bugit_v2.utils.constants import HOST_FS, MAX_JOB_OUTPUT_LEN, NSENTER_PREFIX
+from bugit_v2.utils.user_utils import as_normal_user
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ async def journal_logs(
     with open(filepath, "w") as f:
         try:
             await asp_check_call(
-                ["journalctl", "--since", f"{num_days} days ago"],
+                as_normal_user(["journalctl", "--since", f"{num_days} days ago"]),
                 stdout=f,
                 timeout=COMMAND_TIMEOUT,
                 on_line=on_output,
@@ -165,7 +166,7 @@ async def dmesg_of_current_boot(
         boot_id = boot_id_file.read().strip().replace("-", "")
         with open(target_dir / f"dmesg-of-boot-{boot_id}.log", "w") as f:
             await asp_check_call(
-                ["journalctl", "--dmesg"],
+                as_normal_user(["journalctl", "--dmesg"]),
                 timeout=COMMAND_TIMEOUT,
                 stdout=f,
                 on_line=on_output,
@@ -178,7 +179,7 @@ async def snap_list(
 ):
     with open(target_dir / "snap_list.log", "w") as f:
         await asp_check_call(
-            ["snap", "list", "--all"],
+            as_normal_user(["snap", "list", "--all"]),
             stdout=f,
             timeout=COMMAND_TIMEOUT,
             on_line=on_output,
