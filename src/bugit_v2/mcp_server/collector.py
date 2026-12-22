@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from bugit_v2.mcp_server.jobs import CollectContext, Collector, Progress
 from bugit_v2.mcp_server.submitters import write_job_outputs
 from bugit_v2.utils.async_subprocess import asp_check_call
-from bugit_v2.utils.constants import NSENTER_PREFIX
+from bugit_v2.utils.constants import MAX_ADDITIONAL_FILE_SIZE, NSENTER_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -91,13 +91,10 @@ def is_unpacked_sosreport(name: str) -> bool:
     return "/" in name and collector_for_file(name) == "sosreport"
 
 
-MAX_ATTACHED_FILE_BYTES = 50 * 10**6
-
-
 def too_large_to_attach(name: str, size: int) -> bool:
     """Collected files over the limit cannot be attached; the sosreport
     tarball is uploaded as-is, whatever its size"""
-    return size > MAX_ATTACHED_FILE_BYTES and not is_sosreport_archive(name)
+    return size > MAX_ADDITIONAL_FILE_SIZE and not is_sosreport_archive(name)
 
 
 def resolve_names(
