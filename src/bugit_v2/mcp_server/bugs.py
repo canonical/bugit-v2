@@ -12,7 +12,7 @@ from typing import Any, Protocol
 
 from bugit_v2.checkbox_utils.checkbox_session import CheckboxSession
 from bugit_v2.checkbox_utils.models import SimpleCheckboxSubmission
-from bugit_v2.mcp_server.collector import MAX_ATTACHED_FILE_BYTES, too_large_to_attach
+from bugit_v2.mcp_server.collector import too_large_to_attach
 from bugit_v2.models.bug_report import (
     BUG_STATUSES,
     ISSUE_FILE_TIMES,
@@ -21,6 +21,7 @@ from bugit_v2.models.bug_report import (
     IssueFileTime,
     Severity,
 )
+from bugit_v2.utils.constants import MAX_ADDITIONAL_FILE_SIZE
 
 MAX_TITLE_LEN = 200
 MAX_TAGS = 20
@@ -93,7 +94,7 @@ def _validate_attach_logs(logs_dir: Path, names: Sequence[str]) -> list[str]:
         out.append(rel)
     if too_large:
         raise ValueError(
-            f"Cannot attach {too_large}: over {MAX_ATTACHED_FILE_BYTES // 10**6} MB. "
+            f"Cannot attach {too_large}: over {MAX_ADDITIONAL_FILE_SIZE // 10**6} MB. "
             "Leave them out of attach_logs (quote what matters in the description)"
         )
     return out
